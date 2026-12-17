@@ -4,7 +4,9 @@ import com.cinereserve.auth.AuthUser;
 import com.cinereserve.booking.BookingDtos.BookingDto;
 import com.cinereserve.booking.BookingDtos.BookingRequest;
 import com.cinereserve.booking.BookingDtos.PaymentRequest;
+import com.cinereserve.common.SeatUnavailableException;
 import com.cinereserve.idempotency.IdempotencyService;
+import com.cinereserve.metrics.BookingMetrics;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -25,10 +27,12 @@ public class BookingController {
 
     private final BookingService bookingService;
     private final IdempotencyService idempotency;
+    private final BookingMetrics metrics;
 
-    public BookingController(BookingService bookingService, IdempotencyService idempotency) {
+    public BookingController(BookingService bookingService, IdempotencyService idempotency, BookingMetrics metrics) {
         this.bookingService = bookingService;
         this.idempotency = idempotency;
+        this.metrics = metrics;
     }
 
     /** Step 1: hold seats. Answers 201 with a PENDING_PAYMENT booking and its expiresAt. */
@@ -39,7 +43,23 @@ public class BookingController {
         String operation = "hold:" + request.showId() + ":"
                 + request.showSeatIds().stream().distinct().sorted().toList();
         return idempotency.run(user.id(), key, operation, BookingDto.class, () ->
-                ResponseEntity.status(HttpStatus.CREATED).body(bookingService.hold(user.id(), request)));
+                ResponseEntity.status(HttpStatus.CREATED).body(timedHold(user.id(), request)));
+    }
+
+    /** Counted here, after hold() returned, i.e. after its transaction committed. */
+    private BookingDto timedHold(Long userId, BookingRequest request) {
+        try {
+            BookingDto held = metrics.holdTimer().recordCallable(() -> bookingService.hold(userId, request));
+            metrics.holdCreated();
+            return held;
+        } catch (SeatUnavailableException e) {
+            metrics.holdRejected();
+            throw e;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Step 2: pay for the hold (mock payment). Answers the CONFIRMED booking. */

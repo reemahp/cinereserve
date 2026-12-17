@@ -1,14 +1,17 @@
 # Activate with: --spring.profiles.active=mysql
 # With Kafka:    --spring.profiles.active=mysql,kafka
-# Start both first:  docker compose up -d mysql kafka
+# Start both first:  docker compose up -d mysql kafka   (compose publishes MySQL on port 3307)
 spring:
   flyway:
     locations: classpath:db/migration/mysql
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/cinereserve?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    url: ${DB_URL:jdbc:mysql://localhost:3307/cinereserve?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: ${DB_USER:cinereserve}
     password: ${DB_PASSWORD:cinereserve}
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # Same visibility rules as PostgreSQL (see BookingService); MySQL's default is REPEATABLE READ.
+      transaction-isolation: TRANSACTION_READ_COMMITTED
   jpa:
     hibernate:
       ddl-auto: validate

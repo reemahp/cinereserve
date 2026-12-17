@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Import;
 /** v0.2 buying flow: hold -> pay, declined cards and cancelling a hold. */
 @SpringBootTest(properties = {"cinereserve.seed.enabled=false", "cinereserve.booking.expiry-job-enabled=false"})
 @Import(TestShows.class)
-class BookingFlowTest {
+public class BookingFlowTest {
 
     static final PaymentRequest GOOD_CARD = new PaymentRequest("Test User", "4242 4242 4242 4242", "12/40", "123");
     static final PaymentRequest DECLINED_CARD = new PaymentRequest("Test User", "4000 0000 0000 0002", "12/40", "123");

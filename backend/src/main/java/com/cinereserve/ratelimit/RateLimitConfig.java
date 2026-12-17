@@ -1,5 +1,6 @@
 package com.cinereserve.ratelimit;
 
+import com.cinereserve.metrics.BookingMetrics;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,8 +14,8 @@ public class RateLimitConfig {
 
     /** Not a servlet-filter bean on its own: SecurityConfig adds it to the security chain (after JWT). */
     @Bean
-    public RateLimitFilter rateLimitFilter(RateLimitProperties props) {
-        filter = new RateLimitFilter(props);
+    public RateLimitFilter rateLimitFilter(RateLimitProperties props, BookingMetrics metrics) {
+        filter = new RateLimitFilter(props, metrics);
         return filter;
     }
 

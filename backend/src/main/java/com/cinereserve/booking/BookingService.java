@@ -10,6 +10,7 @@ import com.cinereserve.common.SeatUnavailableException;
 import com.cinereserve.events.BookingConfirmedEvent;
 import com.cinereserve.events.OutboxWriter;
 import com.cinereserve.live.SeatsChangedEvent;
+import com.cinereserve.metrics.BookingMetrics;
 import com.cinereserve.payment.MockPaymentGateway;
 import com.cinereserve.user.User;
 import com.cinereserve.user.UserRepository;
@@ -28,12 +29,19 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The heart of the application: booking seats without ever selling one seat twice.
  * Buying is two steps since v0.2: hold() reserves seats for a few minutes, pay() confirms them.
+ *
+ * Every write transaction here runs at READ COMMITTED. The algorithm relies on it: after waiting for a
+ * row lock, the next plain SELECT must see what the lock holder committed (e.g. the booking that now
+ * owns the seat). PostgreSQL and H2 default to READ COMMITTED; MySQL defaults to REPEATABLE READ, where
+ * that SELECT would read an older snapshot and miss the new booking (MySqlConcurrentBookingTest found this).
  * Read docs/ARCHITECTURE.md section 8 alongside this class.
  */
 @Service
@@ -48,6 +56,7 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
     private final OutboxWriter outboxWriter;
+    private final BookingMetrics metrics;
     private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate readOnlyTx;
     private final TransactionTemplate writeTx;
@@ -61,6 +70,7 @@ public class BookingService {
                           BookingRepository bookingRepository,
                           UserRepository userRepository,
                           OutboxWriter outboxWriter,
+                          BookingMetrics metrics,
                           ApplicationEventPublisher eventPublisher,
                           PlatformTransactionManager txManager,
                           MockPaymentGateway paymentGateway,
@@ -72,8 +82,10 @@ public class BookingService {
         this.bookingRepository = bookingRepository;
         this.userRepository = userRepository;
         this.outboxWriter = outboxWriter;
+        this.metrics = metrics;
         this.eventPublisher = eventPublisher;
         this.writeTx = new TransactionTemplate(txManager);
+        this.writeTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.readOnlyTx = new TransactionTemplate(txManager);
         this.readOnlyTx.setReadOnly(true);
         this.paymentGateway = paymentGateway;
@@ -87,7 +99,7 @@ public class BookingService {
      * The seats become HELD for {@code hold-minutes}; the customer must pay before then (see {@link #pay}).
      * The whole method is ONE database transaction: if any exception escapes, everything rolls back.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public BookingDto hold(Long userId, BookingRequest request) {
         Instant now = Instant.now();
 
@@ -179,13 +191,24 @@ public class BookingService {
             throw ApiException.badRequest("CARD_EXPIRED", "That card has expired");
         }
 
-        String paymentId = paymentGateway.charge(snapshot.getTotalAmount(), payment.cardNumber(), snapshot.getReference());
+        String paymentId;
+        try {
+            paymentId = paymentGateway.charge(snapshot.getTotalAmount(), payment.cardNumber(), snapshot.getReference());
+        } catch (ApiException e) {
+            if ("PAYMENT_DECLINED".equals(e.getCode())) {
+                metrics.paymentDeclined();
+            }
+            throw e;
+        }
 
         try {
-            return writeTx.execute(status -> confirmPaid(userId, bookingId, paymentId));
+            BookingDto confirmed = writeTx.execute(status -> confirmPaid(userId, bookingId, paymentId));
+            metrics.paymentConfirmed();
+            return confirmed;
         } catch (RuntimeException e) {
             // We took the money but could not give the seats (hold lost, or a database error): refund.
             paymentGateway.refund(paymentId, snapshot.getTotalAmount(), snapshot.getReference());
+            metrics.paymentRefunded();
             throw e;
         }
     }
@@ -247,7 +270,7 @@ public class BookingService {
      * Releases the seats of one hold that ran out. Called by HoldExpiryJob, one booking per transaction.
      * Returns true if something was released.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean expireHold(Long bookingId) {
         Booking booking = bookingRepository.findById(bookingId).orElse(null);
         if (booking == null) {
@@ -267,6 +290,7 @@ public class BookingService {
         seatsChanged(booking.getShow().getId(), seats);
         if (pending) {
             booking.expire();
+            metrics.holdExpired();
             log.info("Hold {} expired; released seats {}", booking.getReference(), booking.getSeatLabels());
         }
         return true;
@@ -285,7 +309,7 @@ public class BookingService {
     }
 
     /** Cancels a confirmed booking, or gives up a hold before paying. Either way the seats become free. */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public BookingDto cancel(Long userId, Long bookingId) {
         // Only the owner may cancel; for anyone else the booking "does not exist".
         Booking booking = bookingRepository.findByIdAndUserId(bookingId, userId)
@@ -308,6 +332,7 @@ public class BookingService {
         seats.forEach(ShowSeat::release);
         seatsChanged(booking.getShow().getId(), seats);
         booking.cancel();
+        metrics.bookingCancelled();
         return BookingDto.from(booking);
     }
 

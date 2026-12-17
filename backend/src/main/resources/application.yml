@@ -44,7 +44,17 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        # prometheus = the scrape endpoint. It is public here for local use; in production keep the
+        # actuator on a separate management port or behind the network edge.
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: cinereserve
+    distribution:
+      # lets Prometheus/Grafana compute p95/p99 latency per endpoint
+      percentiles-histogram:
+        http.server.requests: true
+        cinereserve.bookings.hold.duration: true
 
 cinereserve:
   jwt:

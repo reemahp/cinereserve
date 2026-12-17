@@ -1,0 +1,18 @@
+# Prometheus scrapes the Spring Boot actuator every 5 s.
+#  - "cinereserve-local": the app running on your machine (VS Code / mvn spring-boot:run / java -jar)
+#  - "cinereserve-docker": the app running in docker compose (--profile app)
+# Only one of them is usually up; the other target simply shows as DOWN on http://localhost:9090/targets.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: cinereserve-local
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+
+  - job_name: cinereserve-docker
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["backend:8080"]

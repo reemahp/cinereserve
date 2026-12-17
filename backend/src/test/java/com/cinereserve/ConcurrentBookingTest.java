@@ -44,7 +44,7 @@ import org.springframework.boot.test.context.SpringBootTest;
  * counts winners and losers. Run with:  mvn test
  */
 @SpringBootTest(properties = {"cinereserve.seed.enabled=false", "cinereserve.booking.expiry-job-enabled=false"})
-class ConcurrentBookingTest {
+public class ConcurrentBookingTest {
 
     @Autowired BookingService bookingService;
     @Autowired BookingRepository bookingRepository;
@@ -93,9 +93,9 @@ class ConcurrentBookingTest {
 
         Result result = race(20, i -> new BookingRequest(showId, List.of(seat)));
 
+        assertThat(result.unexpected).as("unexpected errors").isEmpty();
         assertThat(result.success).as("successful bookings").isEqualTo(1);
         assertThat(result.conflicts).as("rejected bookings").isEqualTo(19);
-        assertThat(result.unexpected).as("unexpected errors").isEmpty();
         assertThat(bookingRepository.countByShowId(showId)).isEqualTo(1);
         assertThat(showSeatRepository.findById(seat).orElseThrow().getStatus()).isEqualTo(SeatStatus.HELD);
     }
@@ -105,9 +105,9 @@ class ConcurrentBookingTest {
         // 10 buyers, 10 different seats: no reason for anyone to fail.
         Result result = race(10, i -> new BookingRequest(showId, List.of(showSeatIds.get(i))));
 
+        assertThat(result.unexpected).isEmpty();
         assertThat(result.success).isEqualTo(10);
         assertThat(result.conflicts).isZero();
-        assertThat(result.unexpected).isEmpty();
         assertThat(showSeatRepository.countByShowIdAndStatus(showId, SeatStatus.AVAILABLE)).isZero();
     }
 
@@ -121,9 +121,9 @@ class ConcurrentBookingTest {
         Result result = race(8, i -> new BookingRequest(showId,
                 i % 2 == 0 ? List.of(first, second) : List.of(second, first)));
 
+        assertThat(result.unexpected).isEmpty();
         assertThat(result.success).isEqualTo(1);
         assertThat(result.conflicts).isEqualTo(7);
-        assertThat(result.unexpected).isEmpty();
         assertThat(bookingRepository.countByShowId(showId)).isEqualTo(1);
     }
 

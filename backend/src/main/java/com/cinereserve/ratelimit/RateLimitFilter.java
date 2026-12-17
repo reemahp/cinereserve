@@ -1,6 +1,7 @@
 package com.cinereserve.ratelimit;
 
 import com.cinereserve.auth.AuthUser;
+import com.cinereserve.metrics.BookingMetrics;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,10 +32,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private final RateLimitProperties props;
+    private final BookingMetrics metrics;
     private final Map<String, TokenBucket> buckets = new ConcurrentHashMap<>();
 
-    public RateLimitFilter(RateLimitProperties props) {
+    public RateLimitFilter(RateLimitProperties props, BookingMetrics metrics) {
         this.props = props;
+        this.metrics = metrics;
     }
 
     @Override
@@ -70,6 +73,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
+        metrics.rateLimited(tier);
         long retryAfter = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(waitNanos) + 1);
         response.setStatus(429);
         response.setHeader("Retry-After", String.valueOf(retryAfter));
