@@ -4,7 +4,7 @@ A movie ticket booking app built to learn full-stack development: **React + Type
 **PostgreSQL**, **Spring Security + JWT**, **Docker** and **Kafka** (one event).
 
 The hard problem it solves: **many people trying to book the same seat at the same moment - exactly one wins.**
-Read `docs/ARCHITECTURE.md` section 8 and `backend/src/main/java/com/cinereserve/booking/BookingService.java` together.
+Read `docs/ARCHITECTURE.md` section 8 and `backend/src/main/java/com/cinereserve/booking/BookingService.java` together (since v0.2: section 8.7 for holds and payment).
 
 ```
 cinereserve/
@@ -68,18 +68,18 @@ You can also press **F5** (Run and Debug → "CineReserve API - H2, no Kafka") t
 ```bash
 ./build-all.sh          # macOS / Linux / Git Bash
 build-all.bat           # Windows
-java -jar backend/target/cinereserve-0.1.0.jar
+java -jar backend/target/cinereserve-0.2.0.jar
 ```
 
 Open **http://localhost:8080**. If you build the backend alone (`cd backend && mvn clean package`) you get a "base JAR" that
-contains only the API: `java -jar backend/target/cinereserve-0.1.0.jar`, then try http://localhost:8080/api/movies.
+contains only the API: `java -jar backend/target/cinereserve-0.2.0.jar`, then try http://localhost:8080/api/movies.
 
 ### C. Real PostgreSQL + Kafka
 
 ```bash
 docker compose up -d postgres kafka
 cd backend
-mvn spring-boot:run -Dspring-boot.run.profiles=postgres,kafka     # or: java -jar target/cinereserve-0.1.0.jar --spring.profiles.active=postgres,kafka
+mvn spring-boot:run -Dspring-boot.run.profiles=postgres,kafka     # or: java -jar target/cinereserve-0.2.0.jar --spring.profiles.active=postgres,kafka
 ```
 
 Book a seat and watch the backend log: you will see `Published booking.confirmed ...` followed by the consumer's
@@ -147,10 +147,16 @@ Configuration lives in `backend/src/main/resources/application*.yml` (profiles `
 | Backend log shows Kafka connection warnings | You enabled the `kafka` profile without `docker compose up -d kafka`. Bookings still work. |
 | Everything vanished after a restart | Expected in H2 mode. Use the `postgres` profile to keep data. |
 
-## 7. Status of this version (v0.1.0) - please read
+## 7. Status of this version (v0.2.0) - please read
 
-- The **frontend** was built and type-checked here (`npm run build` passes) and the lesson script was executed.
-- The **backend source was written without being able to compile it** (the build environment could not reach Maven Central).
-  It was checked for syntax and for consistency between its own classes, but `mvn package` / `mvn test` have **not** been run.
-  If Maven reports a compile error or a test fails on your machine, copy the message and send it back - it will be a small fix.
-- Roadmap (seat holds with expiry, outbox, admin UI, ...): `docs/ARCHITECTURE.md` section 17.
+- **Buying is two steps now.** "Continue" on the seat page *holds* the seats for 10 minutes
+  (`cinereserve.booking.hold-minutes`); the checkout page shows a countdown and a **mock** card form.
+  Test cards: `4242 4242 4242 4242` is approved, any number ending in `0002` is declined (any future expiry, any CVV).
+  No real payment provider is called and card details are never stored.
+- **Flyway owns the database schema.** SQL migrations live in `backend/src/main/resources/db/migration/`
+  (`postgresql/` is used for H2 and PostgreSQL, `mysql/` for MySQL); Hibernate only validates (`ddl-auto: validate`).
+  An existing v0.1 database is picked up automatically (`baseline-on-migrate`), then V2 is applied.
+- Verified here: `mvn test` (13 tests) and `npm run build` pass, and the hold -> decline -> pay flow was run against the
+  real API on H2. The migrations were **not** run against real PostgreSQL / MySQL yet (Docker was not running).
+- Node.js: the frontend tooling (Vite 8) needs Node **20.19+ or 22.12+**.
+- Roadmap (outbox, admin UI, live seat updates, ...): `docs/ARCHITECTURE.md` section 17.

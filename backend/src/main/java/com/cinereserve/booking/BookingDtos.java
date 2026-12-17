@@ -1,8 +1,10 @@
 package com.cinereserve.booking;
 
 import com.cinereserve.catalog.Show;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
@@ -19,6 +21,17 @@ public final class BookingDtos {
             @NotEmpty List<@NotNull Long> showSeatIds) {
     }
 
+    /**
+     * Mock card details. Validated, sent to MockPaymentGateway and then forgotten: nothing here is stored.
+     * expiry is "MM/YY".
+     */
+    public record PaymentRequest(
+            @NotBlank String cardHolder,
+            @NotBlank String cardNumber,
+            @NotBlank @Pattern(regexp = "(0[1-9]|1[0-2])/\\d{2}", message = "must look like MM/YY") String expiry,
+            @NotBlank @Pattern(regexp = "\\d{3,4}", message = "must be 3 or 4 digits") String cvv) {
+    }
+
     public record BookingDto(
             Long id,
             String reference,
@@ -30,7 +43,9 @@ public final class BookingDtos {
             Instant startTime,
             List<String> seats,
             BigDecimal totalAmount,
-            Instant createdAt) {
+            Instant createdAt,
+            Instant expiresAt,
+            String paymentReference) {
 
         /** Must be called while the transaction is open (it touches lazy relations). */
         public static BookingDto from(Booking b) {
@@ -46,7 +61,9 @@ public final class BookingDtos {
                     show.getStartTime(),
                     Arrays.asList(b.getSeatLabels().split(",")),
                     b.getTotalAmount(),
-                    b.getCreatedAt());
+                    b.getCreatedAt(),
+                    b.getStatus() == BookingStatus.PENDING_PAYMENT ? b.getExpiresAt() : null,
+                    b.getPaymentReference());
         }
     }
 }

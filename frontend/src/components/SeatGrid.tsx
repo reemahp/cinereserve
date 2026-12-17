@@ -28,9 +28,12 @@ export function SeatGrid({ seats, selected, onToggle }: Props) {
           <div key={rowLabel} className="flex items-center justify-center gap-2">
             <span className="w-5 text-center text-xs font-semibold text-slate-400">{rowLabel}</span>
             {rowSeats.map((seat) => {
-              const isBooked = seat.status === "BOOKED";
+              const isBooked = seat.status !== "AVAILABLE"; // BOOKED, or HELD by someone who is paying
+              const isHeld = seat.status === "HELD";
               const isSelected = selected.includes(seat.id);
-              const style = isBooked
+              const style = isHeld
+                ? "cursor-not-allowed bg-amber-100 text-amber-500"
+                : isBooked
                 ? "cursor-not-allowed bg-slate-200 text-slate-400"
                 : isSelected
                   ? "bg-indigo-600 text-white shadow"
@@ -41,7 +44,7 @@ export function SeatGrid({ seats, selected, onToggle }: Props) {
                   type="button"
                   disabled={isBooked}
                   onClick={() => onToggle(seat)}
-                  aria-label={`Seat ${seat.label}${isBooked ? " (booked)" : isSelected ? " (selected)" : ""}`}
+                  aria-label={`Seat ${seat.label}${isHeld ? " (on hold)" : isBooked ? " (booked)" : isSelected ? " (selected)" : ""}`}
                   aria-pressed={isSelected}
                   className={`h-8 w-8 shrink-0 rounded-md text-[11px] font-medium transition ${style}`}
                 >
@@ -56,6 +59,7 @@ export function SeatGrid({ seats, selected, onToggle }: Props) {
       <div className="flex flex-wrap justify-center gap-4 text-xs text-slate-600">
         <Legend className="border border-slate-300 bg-white" label="Available" />
         <Legend className="bg-indigo-600" label="Selected" />
+        <Legend className="bg-amber-100" label="On hold" />
         <Legend className="bg-slate-200" label="Booked" />
       </div>
     </div>

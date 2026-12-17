@@ -91,10 +91,12 @@ public class CatalogService {
         Show show = showRepository.findByIdWithDetails(showId)
                 .orElseThrow(() -> ApiException.notFound("Show not found"));
         List<ShowSeat> showSeats = showSeatRepository.findSeatMap(showId);
-        int free = (int) showSeats.stream().filter(ShowSeat::isAvailable).count();
+        Instant now = Instant.now();
+        int free = (int) showSeats.stream().filter(ss -> ss.isFreeAt(now)).count();
+        // A hold that ran out is shown as AVAILABLE straight away, even before the expiry job tidies it up.
         List<SeatDto> seats = showSeats.stream()
                 .map(ss -> new SeatDto(ss.getId(), ss.getSeat().getLabel(), ss.getSeat().getRowLabel(),
-                        ss.getSeat().getSeatNumber(), ss.getStatus().name()))
+                        ss.getSeat().getSeatNumber(), ss.visibleStatusAt(now).name()))
                 .toList();
         return new SeatMapDto(ShowDto.from(show, free), seats);
     }

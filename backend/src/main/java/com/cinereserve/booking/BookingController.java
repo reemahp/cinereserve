@@ -3,6 +3,7 @@ package com.cinereserve.booking;
 import com.cinereserve.auth.AuthUser;
 import com.cinereserve.booking.BookingDtos.BookingDto;
 import com.cinereserve.booking.BookingDtos.BookingRequest;
+import com.cinereserve.booking.BookingDtos.PaymentRequest;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -26,10 +27,23 @@ public class BookingController {
         this.bookingService = bookingService;
     }
 
+    /** Step 1: hold seats. Answers 201 with a PENDING_PAYMENT booking and its expiresAt. */
     @PostMapping
-    public ResponseEntity<BookingDto> book(@AuthenticationPrincipal AuthUser user,
+    public ResponseEntity<BookingDto> hold(@AuthenticationPrincipal AuthUser user,
                                            @Valid @RequestBody BookingRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(bookingService.book(user.id(), request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(bookingService.hold(user.id(), request));
+    }
+
+    /** Step 2: pay for the hold (mock payment). Answers the CONFIRMED booking. */
+    @PostMapping("/{id}/pay")
+    public BookingDto pay(@AuthenticationPrincipal AuthUser user, @PathVariable Long id,
+                          @Valid @RequestBody PaymentRequest payment) {
+        return bookingService.pay(user.id(), id, payment);
+    }
+
+    @GetMapping("/{id}")
+    public BookingDto get(@AuthenticationPrincipal AuthUser user, @PathVariable Long id) {
+        return bookingService.getBooking(user.id(), id);
     }
 
     @GetMapping("/me")

@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { AuthResponse, Booking, Movie, SeatMap, Show, Theatre, User } from "../types";
+import type { AuthResponse, Booking, Movie, PaymentDetails, SeatMap, Show, Theatre, User } from "../types";
 
 /**
  * One typed function per backend endpoint. Pages call `api.getMovies()` and never build URLs or
@@ -36,8 +36,15 @@ export const api = {
   getSeatMap: (showId: number) => request<SeatMap>(`/shows/${showId}/seats`),
 
   // ----- bookings (need login)
-  bookSeats: (showId: number, showSeatIds: number[]) =>
+  /** Step 1: hold the seats for a few minutes. Returns a PENDING_PAYMENT booking. */
+  holdSeats: (showId: number, showSeatIds: number[]) =>
     request<Booking>("/bookings", { method: "POST", body: { showId, showSeatIds } }),
+
+  /** Step 2: pay for the hold (mock payment). Returns the CONFIRMED booking. */
+  payBooking: (id: number, payment: PaymentDetails) =>
+    request<Booking>(`/bookings/${id}/pay`, { method: "POST", body: payment }),
+
+  getBooking: (id: number) => request<Booking>(`/bookings/${id}`),
 
   getMyBookings: () => request<Booking[]>("/bookings/me"),
 

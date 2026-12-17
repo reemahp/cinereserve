@@ -1,6 +1,6 @@
 # CineReserve — Architecture Document
 
-**Version:** 1.0 (matches code release v0.1.0)
+**Version:** 1.1 (matches code release v0.2.0)
 **Status:** Living document — update it whenever a design decision changes.
 
 > Tip for VS Code: install the extension **"Markdown Preview Mermaid Support"** so the
@@ -294,9 +294,12 @@ scheduled we materialise one `SHOW_SEATS` row per physical seat. This table is t
 ### 7.3 Booking state machine
 
 ```
-(none) ──book()──▶ CONFIRMED ──cancel()──▶ CANCELLED
+(none) ──hold()──▶ PENDING_PAYMENT ──pay()──▶ CONFIRMED ──cancel()──▶ CANCELLED
+                        │  └──cancel()──────────────────────────────▶ CANCELLED
+                        └──hold ran out (expiry job or take-over)──▶ EXPIRED
 ```
-`show_seats.status`: `AVAILABLE ⇄ BOOKED`. (v0.2 adds `HELD` with expiry, see roadmap.)
+`show_seats.status`: `AVAILABLE ──hold──▶ HELD ──pay──▶ BOOKED`, and `HELD`/`BOOKED ──release──▶ AVAILABLE`.
+`bookings.expires_at` is when a hold runs out; `payment_reference` / `paid_at` are set by `pay()`.
 `bookings.seat_labels` is a denormalised snapshot ("A1,A2") so a cancelled booking still shows
 which seats it had, even after the seats are released.
 
@@ -323,7 +326,7 @@ This is a **check-then-act race**. The check and the act must become one indivis
 | D. Distributed lock (Redis/ZooKeeper) | Lock per seat in an external system. | Rejected: adds a failure domain; the DB already provides the lock. |
 | E. Queue / single writer per show | Serialise all bookings of a show through a queue. | Future option for extreme hot shows (§9.4). |
 
-### 8.3 Chosen algorithm (implemented in `BookingService.book`)
+### 8.3 Chosen algorithm (implemented in `BookingService.hold`)
 
 ```
 @Transactional  (isolation READ COMMITTED, the default)
@@ -384,12 +387,28 @@ they start together and asserts: **exactly 1 success, 19 conflicts, 1 booking ro
 Further tests cover non-overlapping seats (all succeed) and opposite-order seat lists (no deadlock).
 Run with `mvn test` (§16).
 
-### 8.7 Planned improvement: seat holds (roadmap v0.2)
+### 8.7 Seat holds and payment (v0.2)
 
-Real sites let you *hold* seats for ~5 minutes while you pay. Planned design: add status `HELD`
-plus `held_by` and `held_until` to `show_seats`. `POST /holds` locks rows, sets `HELD`;
-`POST /bookings` converts a hold you own into `BOOKED`; a scheduled job (and lazy check on read)
-releases expired holds. The schema and locking code above are already compatible with this.
+Real sites let you *hold* seats while you pay. Since v0.2 the algorithm in §8.3 runs in
+`BookingService.hold` and sets seats to `HELD` (not `BOOKED`) under a new `PENDING_PAYMENT` booking
+with `expires_at = now + hold-minutes` (default 10). The race for a seat is therefore decided at
+hold time, with exactly the same row locks.
+
+- **Pay** (`POST /bookings/{id}/pay`, `BookingService.pay`): locks the booking's seat rows first
+  (same rows, same ascending order as everyone else), re-reads the booking, then checks it is still
+  an active hold that owns all its seats. The mock gateway (`MockPaymentGateway`) is charged and the
+  seats become `BOOKED`, the booking `CONFIRMED`. The Kafka event is published here, after commit.
+  A declined card (402 `PAYMENT_DECLINED`) leaves the hold untouched so the customer can retry.
+- **Expiry is lazy *and* swept.** `ShowSeat.isFreeAt(now)` treats a `HELD` seat whose booking is
+  no longer an active hold as free, so a new buyer can take it immediately (the old booking is
+  marked `EXPIRED` in the same transaction) and the seat map shows it `AVAILABLE`. Separately,
+  `HoldExpiryJob` runs every 15 s (`expiry-sweep-ms`) and, one booking per transaction, releases
+  `HELD` seats that belong to expired or `EXPIRED` bookings. Correctness never depends on the job.
+- **No new lock ordering.** Every path (hold, pay, cancel, expire) locks `show_seats` rows and only
+  then touches the booking row, so the deadlock-freedom argument of §8.3 still holds.
+- **Charging inside the transaction** is acceptable for a mock that answers instantly. With a real
+  provider, the call must move outside the row locks (charge, then confirm in a short transaction,
+  with an idempotency key) — planned for v0.3.
 
 ## 9. Scaling for many requests, movies and theatres
 
@@ -452,9 +471,11 @@ Base path `/api`. JSON in and out. Auth: `Authorization: Bearer <jwt>`.
 | `GET /movies/{id}` | public | One movie | 200 | 404 |
 | `GET /movies/{id}/shows?city=` | public | Upcoming shows with free-seat counts | 200 | 404 |
 | `GET /shows/{id}/seats` | public | Seat map + show header | 200 | 404 |
-| `POST /bookings` | user | Book seats `{showId, showSeatIds[]}` | 201 | 400, 401, 409 `SEAT_UNAVAILABLE` / `SEAT_CONFLICT` |
+| `POST /bookings` | user | Hold seats `{showId, showSeatIds[]}`; returns a `PENDING_PAYMENT` booking with `expiresAt` | 201 | 400, 401, 409 `SEAT_UNAVAILABLE` / `SEAT_CONFLICT` |
+| `POST /bookings/{id}/pay` | user | Pay for a hold `{cardHolder, cardNumber, expiry "MM/YY", cvv}` (mock) | 200 | 400 `INVALID_CARD` / `CARD_EXPIRED`, 402 `PAYMENT_DECLINED`, 404, 409 `HOLD_EXPIRED` / `ALREADY_PAID` / `BOOKING_CANCELLED` |
+| `GET /bookings/{id}` | user | One of my bookings | 200 | 404 |
 | `GET /bookings/me` | user | My bookings, newest first | 200 | 401 |
-| `DELETE /bookings/{id}` | user | Cancel my booking | 200 | 404, 409 `ALREADY_CANCELLED` / `SHOW_STARTED` |
+| `DELETE /bookings/{id}` | user | Cancel my booking, or release my hold | 200 | 404, 409 `ALREADY_CANCELLED` / `HOLD_EXPIRED` / `SHOW_STARTED` |
 | `POST /admin/movies` | admin | Create movie | 201 | 400, 403 |
 | `POST /admin/shows` | admin | Schedule show (creates seat inventory) | 201 | 400, 403, 409 `SCREEN_BUSY` |
 
@@ -543,7 +564,7 @@ frontend/src
 ├── types.ts              TypeScript interfaces mirroring API DTOs
 ├── api/
 │   ├── client.ts         fetch wrapper: base URL, JWT header, JSON, error normalisation
-│   └── endpoints.ts      typed functions: api.getMovies(), api.bookSeats(), ...
+│   └── endpoints.ts      typed functions: api.getMovies(), api.holdSeats(), ...
 ├── hooks/useApi.ts       loading / error / data / reload for a promise-returning function
 ├── auth/
 │   ├── AuthContext.tsx   user + login/logout, restores session via /auth/me
@@ -560,7 +581,8 @@ frontend/src
 | `/` | Movies (search + city filter) | public |
 | `/movies/:id` | Movie detail, shows by theatre/date | public |
 | `/login`, `/register` | Auth forms | public |
-| `/shows/:id` | Seat selection + booking | **protected** |
+| `/shows/:id` | Seat selection, holds seats | **protected** |
+| `/checkout/:id` | Hold countdown + mock card payment | **protected** |
 | `/bookings` | My bookings | **protected** |
 | `*` | Not found | public |
 
@@ -647,8 +669,8 @@ sequenceDiagram
 
 | Version | Content |
 |---------|---------|
-| **v0.1 (this release)** | Everything in §1 "in scope": runnable JAR, row-lock booking, JWT, React UI, Kafka event, Docker. |
-| v0.2 | Seat holds with expiry and a mock payment step; Flyway migrations instead of `ddl-auto`. |
+| v0.1 | Everything in §1 "in scope": runnable JAR, row-lock booking, JWT, React UI, Kafka event, Docker. |
+| **v0.2 (this release)** | Seat holds with expiry and a mock payment step; Flyway migrations instead of `ddl-auto`. |
 | v0.3 | Transactional outbox, idempotency keys, rate limiting, dead-letter topic. |
 | v0.4 | Admin UI (theatres, screens, shows), pricing tiers, React Query, Vitest tests. |
 | v0.5 | SSE seat updates, Prometheus/Grafana, Testcontainers, k6 load tests, CI pipeline. |

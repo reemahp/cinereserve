@@ -69,6 +69,19 @@ Content-Type: application/json
 }
 
 ###
+# Pay for hold 1 with the mock card (use a number ending in 0002 to see a decline)
+POST {{baseUrl}}/bookings/1/pay
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "cardHolder": "Demo User",
+  "cardNumber": "4242 4242 4242 4242",
+  "expiry": "12/30",
+  "cvv": "123"
+}
+
+###
 # Run the request above TWICE: the second time you get 409 SEAT_UNAVAILABLE.
 GET {{baseUrl}}/bookings/me
 Authorization: Bearer {{token}}

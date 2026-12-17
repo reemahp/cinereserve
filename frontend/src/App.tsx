@@ -7,6 +7,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SeatSelectionPage } from "./pages/SeatSelectionPage";
 import { MyBookingsPage } from "./pages/MyBookingsPage";
+import { CheckoutPage } from "./pages/CheckoutPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
 /**
@@ -26,6 +27,7 @@ export default function App() {
 
         <Route element={<ProtectedRoute />}>
           <Route path="/shows/:id" element={<SeatSelectionPage />} />
+          <Route path="/checkout/:id" element={<CheckoutPage />} />
           <Route path="/bookings" element={<MyBookingsPage />} />
         </Route>
 

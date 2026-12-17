@@ -17,6 +17,7 @@ import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
+import java.time.Instant;
 
 /**
  * THE INVENTORY: one row per (show, physical seat). This is the only table where concurrency matters.
@@ -92,13 +93,29 @@ public class ShowSeat {
         return version;
     }
 
-    public boolean isAvailable() {
-        return status == SeatStatus.AVAILABLE;
+    /**
+     * Can somebody take this seat right now? Yes if it is AVAILABLE, or if it is HELD by a booking whose
+     * hold has run out (or was cancelled) but that the expiry job has not cleaned up yet. This way a
+     * stale hold never blocks a seat, even if the job is late.
+     */
+    public boolean isFreeAt(Instant now) {
+        return status == SeatStatus.AVAILABLE
+                || (status == SeatStatus.HELD && (booking == null || !booking.isActiveHold(now)));
     }
 
-    public void book(Booking booking) {
-        this.status = SeatStatus.BOOKED;
+    /** The status a customer should see: an expired hold looks AVAILABLE. */
+    public SeatStatus visibleStatusAt(Instant now) {
+        return status == SeatStatus.HELD && isFreeAt(now) ? SeatStatus.AVAILABLE : status;
+    }
+
+    public void hold(Booking booking) {
+        this.status = SeatStatus.HELD;
         this.booking = booking;
+    }
+
+    /** HELD -> BOOKED after the booking's payment succeeded. */
+    public void confirm() {
+        this.status = SeatStatus.BOOKED;
     }
 
     public void release() {

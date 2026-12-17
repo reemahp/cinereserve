@@ -39,10 +39,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 /**
  * Proves the most important promise of the app: a seat is never sold twice.
+ * Since v0.2 the race is for the HOLD (step 1 of buying); whoever wins the hold is the only one who can pay.
  * Each test fires many threads at the same moment (a CountDownLatch is the starting gun) and
  * counts winners and losers. Run with:  mvn test
  */
-@SpringBootTest(properties = "cinereserve.seed.enabled=false")
+@SpringBootTest(properties = {"cinereserve.seed.enabled=false", "cinereserve.booking.expiry-job-enabled=false"})
 class ConcurrentBookingTest {
 
     @Autowired BookingService bookingService;
@@ -96,7 +97,7 @@ class ConcurrentBookingTest {
         assertThat(result.conflicts).as("rejected bookings").isEqualTo(19);
         assertThat(result.unexpected).as("unexpected errors").isEmpty();
         assertThat(bookingRepository.countByShowId(showId)).isEqualTo(1);
-        assertThat(showSeatRepository.findById(seat).orElseThrow().getStatus()).isEqualTo(SeatStatus.BOOKED);
+        assertThat(showSeatRepository.findById(seat).orElseThrow().getStatus()).isEqualTo(SeatStatus.HELD);
     }
 
     @Test
@@ -154,7 +155,7 @@ class ConcurrentBookingTest {
                 ready.countDown();
                 go.await();                                   // all threads wait here ...
                 try {
-                    bookingService.book(userIds.get(index), factory.forBuyer(index));
+                    bookingService.hold(userIds.get(index), factory.forBuyer(index));
                     result.successCounter.incrementAndGet();
                 } catch (com.cinereserve.common.ApiException e) {
                     if (e.getStatus().value() == 409) {

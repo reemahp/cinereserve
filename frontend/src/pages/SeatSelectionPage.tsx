@@ -16,7 +16,8 @@ const POLL_MS = 5000;
 /**
  * Seat picker + booking. This page shows the "many users, one seat" problem from the user's side:
  *   1. the seat map is refreshed every 5 s (so you see seats other people have just taken)
- *   2. if you click "Book" and somebody else was faster, the server answers 409 SEAT_UNAVAILABLE;
+ *   2. "Continue" HOLDS the seats for a few minutes and takes you to the checkout page to pay
+ *   3. if you click "Continue" and somebody else was faster, the server answers 409 SEAT_UNAVAILABLE;
  *      we show which seats were lost, refresh the map and let you pick again.
  */
 export function SeatSelectionPage() {
@@ -35,13 +36,13 @@ export function SeatSelectionPage() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  // If a seat I selected becomes BOOKED (by someone else), un-select it and tell me.
+  // If a seat I selected is taken (held or booked by someone else), un-select it and tell me.
   useEffect(() => {
     if (!data) return;
-    const lost = data.seats.filter((seat) => seat.status === "BOOKED" && selected.includes(seat.id));
+    const lost = data.seats.filter((seat) => seat.status !== "AVAILABLE" && selected.includes(seat.id));
     if (lost.length > 0) {
       setSelected((current) => current.filter((id) => !lost.some((seat) => seat.id === id)));
-      setNotice(`${lost.map((seat) => seat.label).join(", ")} was just booked by someone else.`);
+      setNotice(`${lost.map((seat) => seat.label).join(", ")} was just taken by someone else.`);
     }
   }, [data, selected]);
 
@@ -70,8 +71,8 @@ export function SeatSelectionPage() {
     setBookingError(null);
     setNotice(null);
     try {
-      const booking = await api.bookSeats(show.id, selected);
-      navigate("/bookings", { state: { justBooked: booking.reference } });
+      const booking = await api.holdSeats(show.id, selected);
+      navigate(`/checkout/${booking.id}`);
     } catch (e) {
       const err = toApiError(e);
       setBookingError(err);
@@ -132,7 +133,7 @@ export function SeatSelectionPage() {
           disabled={selected.length === 0 || submitting}
           className="btn-primary w-full"
         >
-          {submitting ? "Booking..." : selected.length === 0 ? "Select seats" : `Book ${selected.length} seat${selected.length > 1 ? "s" : ""}`}
+          {submitting ? "Holding seats..." : selected.length === 0 ? "Select seats" : `Continue with ${selected.length} seat${selected.length > 1 ? "s" : ""}`}
         </button>
         <p className="text-xs text-slate-400">{show.freeSeats} of {show.totalSeats} seats were free when you opened this page.</p>
       </aside>

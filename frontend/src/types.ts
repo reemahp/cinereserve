@@ -57,7 +57,7 @@ export interface Show {
   freeSeats: number;
 }
 
-export type SeatStatus = "AVAILABLE" | "BOOKED";
+export type SeatStatus = "AVAILABLE" | "HELD" | "BOOKED"; // HELD = someone is paying for it right now
 
 export interface Seat {
   id: number; // the ShowSeat id - this is what we send back when booking
@@ -75,7 +75,7 @@ export interface SeatMap {
 export interface Booking {
   id: number;
   reference: string;
-  status: "CONFIRMED" | "CANCELLED";
+  status: BookingStatus;
   showId: number;
   movieTitle: string;
   theatreName: string;
@@ -84,4 +84,16 @@ export interface Booking {
   seats: string[];
   totalAmount: number;
   createdAt: string;
+  expiresAt?: string; // only while PENDING_PAYMENT: when the seat hold runs out
+  paymentReference?: string; // set once paid
+}
+
+/** PENDING_PAYMENT -> CONFIRMED -> CANCELLED, or PENDING_PAYMENT -> EXPIRED / CANCELLED. */
+export type BookingStatus = "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+
+export interface PaymentDetails {
+  cardHolder: string;
+  cardNumber: string;
+  expiry: string; // "MM/YY"
+  cvv: string;
 }

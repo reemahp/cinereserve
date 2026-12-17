@@ -6,7 +6,14 @@ import { useApi } from "../hooks/useApi";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { formatDateTime, formatMoney } from "../lib/format";
-import type { Booking } from "../types";
+import type { Booking, BookingStatus } from "../types";
+
+const STATUS_BADGE: Record<BookingStatus, { label: string; className: string }> = {
+  PENDING_PAYMENT: { label: "Awaiting payment", className: "bg-amber-100 text-amber-700" },
+  CONFIRMED: { label: "Confirmed", className: "bg-emerald-100 text-emerald-700" },
+  CANCELLED: { label: "Cancelled", className: "bg-slate-100 text-slate-500" },
+  EXPIRED: { label: "Expired", className: "bg-slate-100 text-slate-500" },
+};
 
 /** A protected page: only reachable when logged in (see ProtectedRoute in App.tsx). */
 export function MyBookingsPage() {
@@ -60,8 +67,15 @@ export function MyBookingsPage() {
 
       <div className="space-y-4">
         {data?.map((booking) => {
-          const cancelled = booking.status === "CANCELLED";
+          // A hold whose time ran out is shown as expired even before the server's job tidies it up.
+          const status: BookingStatus =
+            booking.status === "PENDING_PAYMENT" && booking.expiresAt && new Date(booking.expiresAt) <= new Date()
+              ? "EXPIRED"
+              : booking.status;
+          const cancelled = status === "CANCELLED" || status === "EXPIRED";
+          const pending = status === "PENDING_PAYMENT";
           const canCancel = !cancelled && new Date(booking.startTime) > new Date();
+          const badge = STATUS_BADGE[status];
           return (
             <article key={booking.id} className={`card p-5 ${cancelled ? "opacity-70" : ""}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -72,12 +86,8 @@ export function MyBookingsPage() {
                   </p>
                   <p className="text-sm text-slate-500">{formatDateTime(booking.startTime)}</p>
                 </div>
-                <span
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    cancelled ? "bg-slate-100 text-slate-500" : "bg-emerald-100 text-emerald-700"
-                  }`}
-                >
-                  {cancelled ? "Cancelled" : "Confirmed"}
+                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${badge.className}`}>
+                  {badge.label}
                 </span>
               </div>
 
@@ -92,13 +102,18 @@ export function MyBookingsPage() {
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="font-mono text-xs text-slate-400">{booking.reference}</span>
+                  {pending && (
+                    <Link to={`/checkout/${booking.id}`} className="btn-primary py-1.5!">
+                      Pay now
+                    </Link>
+                  )}
                   {canCancel && (
                     <button
                       onClick={() => handleCancel(booking)}
                       disabled={cancellingId === booking.id}
                       className="btn-danger py-1.5!"
                     >
-                      {cancellingId === booking.id ? "Cancelling..." : "Cancel"}
+                      {cancellingId === booking.id ? "Cancelling..." : pending ? "Release" : "Cancel"}
                     </button>
                   )}
                 </div>

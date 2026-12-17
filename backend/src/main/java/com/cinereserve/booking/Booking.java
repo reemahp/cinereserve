@@ -39,7 +39,7 @@ public class Booking {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private BookingStatus status = BookingStatus.CONFIRMED;
+    private BookingStatus status = BookingStatus.PENDING_PAYMENT;
 
     /** Snapshot such as "A1,A2" - still readable after the seats are released by a cancellation. */
     @Column(name = "seat_labels", nullable = false, length = 200)
@@ -51,18 +51,32 @@ public class Booking {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
+    /** While PENDING_PAYMENT: the moment the seat hold runs out. */
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    @Column(name = "paid_at")
+    private Instant paidAt;
+
+    /** Id the (mock) payment provider gave us. Never a card number. */
+    @Column(name = "payment_reference", length = 40)
+    private String paymentReference;
+
     protected Booking() {
         // required by JPA
     }
 
-    public Booking(String reference, User user, Show show, String seatLabels, BigDecimal totalAmount) {
+    /** A new booking starts as a hold: PENDING_PAYMENT until {@code expiresAt}. */
+    public Booking(String reference, User user, Show show, String seatLabels, BigDecimal totalAmount,
+                   Instant expiresAt) {
         this.reference = reference;
         this.user = user;
         this.show = show;
         this.seatLabels = seatLabels;
         this.totalAmount = totalAmount;
-        this.status = BookingStatus.CONFIRMED;
+        this.status = BookingStatus.PENDING_PAYMENT;
         this.createdAt = Instant.now();
+        this.expiresAt = expiresAt;
     }
 
     public Long getId() {
@@ -95,6 +109,33 @@ public class Booking {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public Instant getPaidAt() {
+        return paidAt;
+    }
+
+    public String getPaymentReference() {
+        return paymentReference;
+    }
+
+    /** True while the booking still owns its HELD seats. */
+    public boolean isActiveHold(Instant now) {
+        return status == BookingStatus.PENDING_PAYMENT && expiresAt != null && expiresAt.isAfter(now);
+    }
+
+    public void confirm(String paymentReference, Instant now) {
+        this.status = BookingStatus.CONFIRMED;
+        this.paymentReference = paymentReference;
+        this.paidAt = now;
+    }
+
+    public void expire() {
+        this.status = BookingStatus.EXPIRED;
     }
 
     public void cancel() {
