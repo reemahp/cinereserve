@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/*
+  LESSON 4 (layout): Tailwind gives you tiny utility classes (px-4, flex, rounded-lg ...) that you
+  combine directly in JSX. To avoid repeating the same 8 classes on every button, we define a few
+  reusable "component classes" here with @apply. Everything else in the app uses plain utilities.
+*/
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-800 antialiased;
+  }
+}
+
+/* Tailwind v4: @utility declares a reusable class that can also be used with @apply. */
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold
+    transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500
+    focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-indigo-600 text-white hover:bg-indigo-700;
+}
+@utility btn-secondary {
+  @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-100;
+}
+@utility btn-danger {
+  @apply btn border border-rose-200 bg-white text-rose-600 hover:bg-rose-50;
+}
+@utility input {
+  @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm
+    placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2
+    focus:ring-indigo-200;
+}
+@utility label {
+  @apply mb-1 block text-sm font-medium text-slate-700;
+}
+@utility card {
+  @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+}

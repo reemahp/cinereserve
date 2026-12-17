@@ -1,0 +1,17 @@
+# Activate with: --spring.profiles.active=kafka
+# Combine with a database profile: postgres,kafka   or   mysql,kafka
+# Start the broker first:  docker compose up -d kafka
+cinereserve:
+  kafka:
+    enabled: true
+
+spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        max.block.ms: 3000   # if the broker is down, fail fast instead of freezing the booking request
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest

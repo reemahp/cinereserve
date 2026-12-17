@@ -1,0 +1,60 @@
+# ---------------------------------------------------------------
+# Default mode: zero setup. In-memory H2 database (PostgreSQL mode),
+# Kafka OFF (events are only logged). Data resets on every restart.
+#
+# Other modes are layered with Spring profiles:
+#   --spring.profiles.active=postgres        real PostgreSQL
+#   --spring.profiles.active=postgres,kafka  PostgreSQL + Kafka
+#   --spring.profiles.active=mysql,kafka     MySQL + Kafka together
+# ---------------------------------------------------------------
+server:
+  port: 8080
+
+spring:
+  application:
+    name: cinereserve
+  datasource:
+    # LOCK_TIMEOUT: how long (ms) a transaction waits for a row lock held by another one.
+    url: jdbc:h2:mem:cinereserve;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000
+    username: sa
+    password: ""
+  h2:
+    console:
+      enabled: false         # keep off: the H2 console servlet confuses Spring Security's URL matchers
+  jpa:
+    open-in-view: false      # keep lazy loading inside services, not in controllers
+    hibernate:
+      ddl-auto: update       # fine for learning; v0.2 replaces this with Flyway migrations
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        default_batch_fetch_size: 50
+  jackson:
+    default-property-inclusion: non_null
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+cinereserve:
+  jwt:
+    # Must be at least 32 characters. OVERRIDE with the JWT_SECRET env var outside of local dev!
+    secret: ${JWT_SECRET:dev-only-secret-change-me-please-0123456789abcdef}
+    expiration-minutes: 1440
+  cors:
+    allowed-origins: http://localhost:5173
+  booking:
+    max-seats: 6
+  seed:
+    enabled: true
+  kafka:
+    enabled: false
+
+logging:
+  level:
+    com.cinereserve: INFO
+    org.apache.kafka: WARN

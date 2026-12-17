@@ -1,0 +1,136 @@
+### CineReserve API playground
+### Install the VS Code extension "REST Client" (humao.rest-client), then click "Send Request" above any request.
+### Start the backend first (port 8080). Requests run top to bottom; the login request saves the token.
+
+@baseUrl = http://localhost:8080/api
+
+### ---------- 1. Public endpoints ----------
+
+GET {{baseUrl}}/cities
+
+###
+GET {{baseUrl}}/theatres
+
+###
+GET {{baseUrl}}/movies
+
+###
+GET {{baseUrl}}/movies?city=Mumbai&q=orbit
+
+###
+GET {{baseUrl}}/movies/1
+
+###
+GET {{baseUrl}}/movies/1/shows
+
+###
+# The seat map of show 1. Each seat has an "id" - that is what you send when booking.
+GET {{baseUrl}}/shows/1/seats
+
+### ---------- 2. Log in (saves the JWT in the variable "token") ----------
+
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "demo@cinereserve.com",
+  "password": "demo123"
+}
+
+###
+@token = {{login.response.body.token}}
+
+###
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{token}}
+
+### ---------- 3. Register a new user ----------
+
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "fullName": "Test Person",
+  "email": "test.person@example.com",
+  "password": "secret123"
+}
+
+### ---------- 4. Book seats ----------
+### Replace the ids with free seat ids taken from GET /shows/1/seats
+
+POST {{baseUrl}}/bookings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "showId": 1,
+  "showSeatIds": [1, 2]
+}
+
+###
+# Run the request above TWICE: the second time you get 409 SEAT_UNAVAILABLE.
+GET {{baseUrl}}/bookings/me
+Authorization: Bearer {{token}}
+
+###
+# Cancel booking 1 (the seats become available again)
+DELETE {{baseUrl}}/bookings/1
+Authorization: Bearer {{token}}
+
+### ---------- 5. Without a token -> 401 ----------
+
+GET {{baseUrl}}/bookings/me
+
+### ---------- 6. Admin (log in as admin first) ----------
+
+# @name adminLogin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@cinereserve.com",
+  "password": "admin123"
+}
+
+###
+@adminToken = {{adminLogin.response.body.token}}
+
+###
+POST {{baseUrl}}/admin/movies
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": "My New Movie",
+  "description": "Added through the admin API",
+  "durationMinutes": 110,
+  "language": "English",
+  "genre": "Drama",
+  "rating": 7.5
+}
+
+###
+# Schedule a show: use a movieId from /movies, a screenId from /theatres, and a FUTURE time (UTC).
+# Scheduling it twice for the same screen and time returns 409 SCREEN_BUSY.
+POST {{baseUrl}}/admin/shows
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "movieId": 1,
+  "screenId": 1,
+  "startTime": "2030-01-01T10:00:00Z",
+  "price": 250
+}
+
+###
+# A normal user calling an admin endpoint gets 403:
+POST {{baseUrl}}/admin/movies
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "Nope", "durationMinutes": 100 }
+
+### ---------- 7. Health ----------
+GET http://localhost:8080/actuator/health

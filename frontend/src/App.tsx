@@ -1,0 +1,36 @@
+import { Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { ProtectedRoute } from "./auth/ProtectedRoute";
+import { MoviesPage } from "./pages/MoviesPage";
+import { MovieDetailPage } from "./pages/MovieDetailPage";
+import { LoginPage } from "./pages/LoginPage";
+import { RegisterPage } from "./pages/RegisterPage";
+import { SeatSelectionPage } from "./pages/SeatSelectionPage";
+import { MyBookingsPage } from "./pages/MyBookingsPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+
+/**
+ * LESSON 2 (React Router): the route table. The URL decides which page component is drawn.
+ *  - <Route element={<Layout />}> draws the navbar/footer around every child page (via <Outlet />).
+ *  - ":id" is a URL parameter, read in the page with useParams().
+ *  - <ProtectedRoute /> guards the routes nested inside it (login required).
+ */
+export default function App() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route path="/" element={<MoviesPage />} />
+        <Route path="/movies/:id" element={<MovieDetailPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+
+        <Route element={<ProtectedRoute />}>
+          <Route path="/shows/:id" element={<SeatSelectionPage />} />
+          <Route path="/bookings" element={<MyBookingsPage />} />
+        </Route>
+
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
+  );
+}

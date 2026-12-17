@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "CineReserve API - H2, no Kafka (default)",
+      "request": "launch",
+      "mainClass": "com.cinereserve.CineReserveApplication",
+      "projectName": "cinereserve",
+      "cwd": "${workspaceFolder}/backend"
+    },
+    {
+      "type": "java",
+      "name": "CineReserve API - PostgreSQL + Kafka (needs docker compose up -d postgres kafka)",
+      "request": "launch",
+      "mainClass": "com.cinereserve.CineReserveApplication",
+      "projectName": "cinereserve",
+      "cwd": "${workspaceFolder}/backend",
+      "env": { "SPRING_PROFILES_ACTIVE": "postgres,kafka" }
+    }
+  ]
+}

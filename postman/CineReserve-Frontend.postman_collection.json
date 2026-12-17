@@ -1,0 +1,207 @@
+{
+  "info": {
+    "name": "CineReserve Frontend",
+    "description": "Every HTTP call the React app makes, sent the same way the browser does: through the Vite dev server at http://localhost:5173, which proxies /api to the Spring Boot API.\n\nStart both the frontend (`npm run dev`) and the backend before sending these.\n\nRun the folder top to bottom. Login saves `token`. Get seat map saves `showId` and the first two free `showSeatIds`. Book seats saves `bookingId`.\n\nThe React app does not call the admin API or the actuator. Those requests are in the Backend collection.\n\nDemo user: demo@cinereserve.com / demo123",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5173" },
+    { "key": "token", "value": "" },
+    { "key": "showId", "value": "1" },
+    { "key": "movieId", "value": "1" },
+    { "key": "showSeatIds", "value": "[1, 2]" },
+    { "key": "bookingId", "value": "1" },
+    { "key": "registerEmail", "value": "postman.user@example.com" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.token) pm.collectionVariables.set('token', body.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"demo@cinereserve.com\",\n  \"password\": \"demo123\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Current user",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        },
+        {
+          "name": "Register",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('registerEmail', 'postman.' + Date.now() + '@example.com');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Postman User\",\n  \"email\": \"{{registerEmail}}\",\n  \"password\": \"secret123\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Catalogue",
+      "item": [
+        {
+          "name": "List cities",
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/cities" }
+        },
+        {
+          "name": "List theatres",
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/theatres" }
+        },
+        {
+          "name": "List movies",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const movies = pm.response.json();",
+                  "if (movies?.[0]?.id) pm.collectionVariables.set('movieId', String(movies[0].id));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/movies" }
+        },
+        {
+          "name": "Search movies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/movies?city=Mumbai&q="
+          }
+        },
+        {
+          "name": "Get movie",
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/movies/{{movieId}}" }
+        },
+        {
+          "name": "List shows for movie",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const shows = pm.response.json();",
+                  "if (shows?.[0]?.id) pm.collectionVariables.set('showId', String(shows[0].id));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/movies/{{movieId}}/shows" }
+        },
+        {
+          "name": "Get seat map",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.show?.id) pm.collectionVariables.set('showId', String(body.show.id));",
+                  "const free = (body.seats || []).filter(s => s.status === 'AVAILABLE').slice(0, 2).map(s => s.id);",
+                  "if (free.length) pm.collectionVariables.set('showSeatIds', JSON.stringify(free));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/shows/{{showId}}/seats" }
+        }
+      ]
+    },
+    {
+      "name": "Bookings",
+      "item": [
+        {
+          "name": "Book seats",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  if (body.id) pm.collectionVariables.set('bookingId', String(body.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"showId\": {{showId}},\n  \"showSeatIds\": {{showSeatIds}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/bookings"
+          }
+        },
+        {
+          "name": "My bookings",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/me"
+          }
+        },
+        {
+          "name": "Cancel booking",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}"
+          }
+        }
+      ]
+    }
+  ]
+}

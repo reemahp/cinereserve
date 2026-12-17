@@ -1,0 +1,15 @@
+# Activate with: --spring.profiles.active=mysql
+# With Kafka:    --spring.profiles.active=mysql,kafka
+# Start both first:  docker compose up -d mysql kafka
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/cinereserve?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USER:cinereserve}
+    password: ${DB_PASSWORD:cinereserve}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
