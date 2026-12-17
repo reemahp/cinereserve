@@ -61,6 +61,15 @@ cinereserve:
     enabled: true
   kafka:
     enabled: false
+    retries: 3                # consumer retries before a message goes to the dead-letter topic
+    retry-interval-ms: 1000
+  outbox:
+    poll-ms: 1000             # how often OutboxRelay sends pending events
+  rate-limit:
+    enabled: true
+    auth-per-minute: 10       # login / register attempts per client
+    write-per-minute: 30      # hold / pay / cancel per client
+    api-per-minute: 300       # everything else under /api
 
 logging:
   level:

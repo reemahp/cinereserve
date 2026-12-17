@@ -1,7 +1,11 @@
 package com.cinereserve.events;
 
-/** Where confirmed-booking events go. Two implementations: log-only (default) and Kafka. */
+/**
+ * Where outbox messages go. Two implementations: log-only (default) and Kafka.
+ * send() must BLOCK until the message is safely stored and THROW if it is not, so the outbox relay
+ * knows whether it may mark the row as published.
+ */
 public interface BookingEventPublisher {
 
-    void publish(BookingConfirmedEvent event);
+    void send(String topic, String key, String payload) throws Exception;
 }

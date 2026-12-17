@@ -37,12 +37,12 @@ export const api = {
 
   // ----- bookings (need login)
   /** Step 1: hold the seats for a few minutes. Returns a PENDING_PAYMENT booking. */
-  holdSeats: (showId: number, showSeatIds: number[]) =>
-    request<Booking>("/bookings", { method: "POST", body: { showId, showSeatIds } }),
+  holdSeats: (showId: number, showSeatIds: number[], idempotencyKey?: string) =>
+    request<Booking>("/bookings", { method: "POST", body: { showId, showSeatIds }, idempotencyKey }),
 
   /** Step 2: pay for the hold (mock payment). Returns the CONFIRMED booking. */
-  payBooking: (id: number, payment: PaymentDetails) =>
-    request<Booking>(`/bookings/${id}/pay`, { method: "POST", body: payment }),
+  payBooking: (id: number, payment: PaymentDetails, idempotencyKey?: string) =>
+    request<Booking>(`/bookings/${id}/pay`, { method: "POST", body: payment, idempotencyKey }),
 
   getBooking: (id: number) => request<Booking>(`/bookings/${id}`),
 

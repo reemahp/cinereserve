@@ -8,6 +8,7 @@ import com.cinereserve.catalog.ShowRepository;
 import com.cinereserve.common.ApiException;
 import com.cinereserve.common.SeatUnavailableException;
 import com.cinereserve.events.BookingConfirmedEvent;
+import com.cinereserve.events.OutboxWriter;
 import com.cinereserve.payment.MockPaymentGateway;
 import com.cinereserve.user.User;
 import com.cinereserve.user.UserRepository;
@@ -22,10 +23,11 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The heart of the application: booking seats without ever selling one seat twice.
@@ -43,7 +45,9 @@ public class BookingService {
     private final ShowSeatRepository showSeatRepository;
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OutboxWriter outboxWriter;
+    private final TransactionTemplate readOnlyTx;
+    private final TransactionTemplate writeTx;
     private final MockPaymentGateway paymentGateway;
     private final EntityManager entityManager;
     private final int maxSeats;
@@ -53,7 +57,8 @@ public class BookingService {
                           ShowSeatRepository showSeatRepository,
                           BookingRepository bookingRepository,
                           UserRepository userRepository,
-                          ApplicationEventPublisher eventPublisher,
+                          OutboxWriter outboxWriter,
+                          PlatformTransactionManager txManager,
                           MockPaymentGateway paymentGateway,
                           EntityManager entityManager,
                           @Value("${cinereserve.booking.max-seats:6}") int maxSeats,
@@ -62,7 +67,10 @@ public class BookingService {
         this.showSeatRepository = showSeatRepository;
         this.bookingRepository = bookingRepository;
         this.userRepository = userRepository;
-        this.eventPublisher = eventPublisher;
+        this.outboxWriter = outboxWriter;
+        this.writeTx = new TransactionTemplate(txManager);
+        this.readOnlyTx = new TransactionTemplate(txManager);
+        this.readOnlyTx.setReadOnly(true);
         this.paymentGateway = paymentGateway;
         this.entityManager = entityManager;
         this.maxSeats = maxSeats;
@@ -142,9 +150,38 @@ public class BookingService {
     /**
      * Step 2: pay for a held booking with the mock gateway. On success the seats become BOOKED and the
      * booking CONFIRMED; a declined card leaves the hold in place so the customer can try another card.
+     *
+     * Deliberately NOT one transaction: a real card charge can take seconds, and holding seat row locks
+     * that long would stall every other buyer of the show. So:
+     *   1. short read-only check (is this still a payable hold?)
+     *   2. charge the card - no transaction, no locks
+     *   3. short transaction: lock seats, re-check, confirm + write the outbox event.
+     *      If the hold was lost in the meantime (expired/cancelled/taken over), refund and say so.
      */
-    @Transactional
     public BookingDto pay(Long userId, Long bookingId, PaymentRequest payment) {
+        Instant now = Instant.now();
+        Booking snapshot = readOnlyTx.execute(status -> {
+            Booking b = bookingRepository.findByIdAndUserId(bookingId, userId)
+                    .orElseThrow(() -> ApiException.notFound("Booking not found"));
+            checkPayable(b, null, now);
+            return b;
+        });
+        if (cardExpired(payment.expiry(), now)) {
+            throw ApiException.badRequest("CARD_EXPIRED", "That card has expired");
+        }
+
+        String paymentId = paymentGateway.charge(snapshot.getTotalAmount(), payment.cardNumber(), snapshot.getReference());
+
+        try {
+            return writeTx.execute(status -> confirmPaid(userId, bookingId, paymentId));
+        } catch (RuntimeException e) {
+            // We took the money but could not give the seats (hold lost, or a database error): refund.
+            paymentGateway.refund(paymentId, snapshot.getTotalAmount(), snapshot.getReference());
+            throw e;
+        }
+    }
+
+    private BookingDto confirmPaid(Long userId, Long bookingId, String paymentId) {
         Booking booking = bookingRepository.findByIdAndUserId(bookingId, userId)
                 .orElseThrow(() -> ApiException.notFound("Booking not found"));
 
@@ -152,25 +189,8 @@ public class BookingService {
         // so after this line nobody can take these seats or expire this booking underneath us.
         List<ShowSeat> seats = showSeatRepository.lockByBooking(booking.getId());
         entityManager.refresh(booking); // re-read status now that we hold the locks
-
         Instant now = Instant.now();
-        switch (booking.getStatus()) {
-            case CONFIRMED -> throw ApiException.conflict("ALREADY_PAID", "This booking is already paid");
-            case CANCELLED -> throw ApiException.conflict("BOOKING_CANCELLED", "This booking was cancelled");
-            case EXPIRED -> throw holdExpired();
-            case PENDING_PAYMENT -> {
-                // Fewer seats than booked = some were taken over by another buyer after the hold ran out.
-                int booked = booking.getSeatLabels().split(",").length;
-                if (!booking.isActiveHold(now) || seats.size() != booked) {
-                    throw holdExpired();
-                }
-            }
-        }
-        if (cardExpired(payment.expiry(), now)) {
-            throw ApiException.badRequest("CARD_EXPIRED", "That card has expired");
-        }
-
-        String paymentId = paymentGateway.charge(booking.getTotalAmount(), payment.cardNumber(), booking.getReference());
+        checkPayable(booking, seats, now);
 
         booking.confirm(paymentId, now);
         seats.forEach(ShowSeat::confirm);
@@ -180,8 +200,8 @@ public class BookingService {
         log.info("Booking {} confirmed for user {} on show {}: seats {}",
                 booking.getReference(), userId, show.getId(), booking.getSeatLabels());
 
-        // Announce it. The listener only runs AFTER the commit succeeds (see BookingEventRelay).
-        eventPublisher.publishEvent(new BookingConfirmedEvent(
+        // Same transaction as the booking change: the event exists if and only if the booking is CONFIRMED.
+        outboxWriter.bookingConfirmed(new BookingConfirmedEvent(
                 booking.getId(),
                 booking.getReference(),
                 user.getId(),
@@ -195,6 +215,22 @@ public class BookingService {
                 now));
 
         return BookingDto.from(booking);
+    }
+
+    /** seats == null: quick check before charging; otherwise also verify the booking still owns every seat. */
+    private static void checkPayable(Booking booking, List<ShowSeat> seats, Instant now) {
+        switch (booking.getStatus()) {
+            case CONFIRMED -> throw ApiException.conflict("ALREADY_PAID", "This booking is already paid");
+            case CANCELLED -> throw ApiException.conflict("BOOKING_CANCELLED", "This booking was cancelled");
+            case EXPIRED -> throw holdExpired();
+            case PENDING_PAYMENT -> {
+                // Fewer seats than booked = some were taken over by another buyer after the hold ran out.
+                int booked = booking.getSeatLabels().split(",").length;
+                if (!booking.isActiveHold(now) || (seats != null && seats.size() != booked)) {
+                    throw holdExpired();
+                }
+            }
+        }
     }
 
     /**

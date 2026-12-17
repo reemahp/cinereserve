@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/endpoints";
-import { toApiError } from "../api/client";
+import { newIdempotencyKey, toApiError } from "../api/client";
 import type { ApiError } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { SeatGrid } from "../components/SeatGrid";
@@ -29,6 +29,8 @@ export function SeatSelectionPage() {
   const [submitting, setSubmitting] = useState(false);
   const [bookingError, setBookingError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // One Idempotency-Key per "hold these seats" attempt; reused only when retrying after a network error.
+  const holdKey = useRef<string | null>(null);
 
   // Poll the server. The returned cleanup function stops the timer when we leave the page.
   useEffect(() => {
@@ -55,6 +57,7 @@ export function SeatSelectionPage() {
   const total = selectedSeats.length * show.price;
 
   const toggleSeat = (seat: Seat) => {
+    holdKey.current = null; // different seats = a different request = a new key
     setBookingError(null);
     setNotice(null);
     if (selected.includes(seat.id)) {
@@ -71,10 +74,15 @@ export function SeatSelectionPage() {
     setBookingError(null);
     setNotice(null);
     try {
-      const booking = await api.holdSeats(show.id, selected);
+      holdKey.current ??= newIdempotencyKey();
+      const booking = await api.holdSeats(show.id, selected, holdKey.current);
+      holdKey.current = null;
       navigate(`/checkout/${booking.id}`);
     } catch (e) {
       const err = toApiError(e);
+      // The server gave a real answer, so the next click is a new attempt. After a NETWORK error we
+      // keep the key: the hold may have succeeded, and retrying with the same key returns that hold.
+      if (err.code !== "NETWORK") holdKey.current = null;
       setBookingError(err);
       if (err.code === "SEAT_UNAVAILABLE") {
         // err.details holds the labels that failed, e.g. ["A5"]. Remove them from the selection.

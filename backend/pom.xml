@@ -13,7 +13,7 @@
 
   <groupId>com.cinereserve</groupId>
   <artifactId>cinereserve</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
   <name>cinereserve</name>
   <description>CineReserve - movie ticket booking</description>
 
@@ -101,6 +101,12 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- In-memory Kafka broker for tests (no Docker needed) -->
+    <dependency>
+      <groupId>org.springframework.kafka</groupId>
+      <artifactId>spring-kafka-test</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

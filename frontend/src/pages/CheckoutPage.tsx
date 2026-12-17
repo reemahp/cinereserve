@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/endpoints";
-import { toApiError } from "../api/client";
+import { newIdempotencyKey, toApiError } from "../api/client";
 import type { ApiError } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { Spinner } from "../components/Spinner";
@@ -50,6 +50,8 @@ export function CheckoutPage() {
   const [cvv, setCvv] = useState("");
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<ApiError | null>(null);
+  // Protects against paying twice when a response is lost and the user clicks "Pay" again.
+  const payKey = useRef<string | null>(null);
 
   if (loading && !booking) return <Spinner label="Loading your booking..." />;
   if (error && !booking) return <ErrorMessage error={error} onRetry={reload} />;
@@ -62,10 +64,13 @@ export function CheckoutPage() {
     setPaying(true);
     setPayError(null);
     try {
-      const paid = await api.payBooking(booking.id, { cardHolder, cardNumber, expiry, cvv });
+      payKey.current ??= newIdempotencyKey();
+      const paid = await api.payBooking(booking.id, { cardHolder, cardNumber, expiry, cvv }, payKey.current);
       navigate("/bookings", { state: { justBooked: paid.reference } });
     } catch (err) {
-      setPayError(toApiError(err));
+      const apiErr = toApiError(err);
+      if (apiErr.code !== "NETWORK") payKey.current = null; // e.g. declined: the next try is a new payment
+      setPayError(apiErr);
       setPaying(false);
     }
   };

@@ -1,6 +1,6 @@
 # CineReserve — Architecture Document
 
-**Version:** 1.1 (matches code release v0.2.0)
+**Version:** 1.2 (matches code release v0.3.0)
 **Status:** Living document — update it whenever a design decision changes.
 
 > Tip for VS Code: install the extension **"Markdown Preview Mermaid Support"** so the
@@ -406,9 +406,11 @@ hold time, with exactly the same row locks.
   `HELD` seats that belong to expired or `EXPIRED` bookings. Correctness never depends on the job.
 - **No new lock ordering.** Every path (hold, pay, cancel, expire) locks `show_seats` rows and only
   then touches the booking row, so the deadlock-freedom argument of §8.3 still holds.
-- **Charging inside the transaction** is acceptable for a mock that answers instantly. With a real
-  provider, the call must move outside the row locks (charge, then confirm in a short transaction,
-  with an idempotency key) — planned for v0.3.
+- **The card is charged outside the seat locks (v0.3).** `pay()` is three steps: a short read-only
+  check, the charge with no transaction open, then a short transaction that locks the seats,
+  re-checks the hold and confirms. If the hold was lost while the bank was working (expired,
+  cancelled in another tab, taken over), the charge is **refunded** and the client gets 409.
+  `PaymentRefundTest` simulates exactly that.
 
 ## 9. Scaling for many requests, movies and theatres
 
@@ -451,10 +453,37 @@ v0.1 polls `GET /api/shows/{id}/seats` every 5 s while the seat page is open, pl
 refresh after any conflict. Upgrade path: Server-Sent Events or WebSocket pushing seat changes
 (fed by the same `booking.confirmed` event).
 
-### 9.6 Protecting the service
-Planned: per-IP/per-user rate limiting (Bucket4j or gateway), `Idempotency-Key` header on
-`POST /bookings` so a retried request returns the original booking instead of a 409,
-request timeouts, and bulkheads for downstream calls.
+### 9.6 Protecting the service (v0.3)
+
+**Rate limiting** — `ratelimit/RateLimitFilter`, a token bucket per client, runs inside the
+security chain right after the JWT filter (so a logged-in user is counted per account, anyone else
+per IP). Three budgets, configurable under `cinereserve.rate-limit`:
+
+| Tier | Requests | Default per minute |
+|------|----------|--------------------|
+| auth | `POST /api/auth/**` (login, register) | 10 — slows down password guessing |
+| write | `POST`/`DELETE /api/bookings/**` | 30 |
+| api | everything else under `/api` | 300 |
+
+Over budget → `429 RATE_LIMITED` with `Retry-After: <seconds>`. Buckets are in memory, so with N
+instances the effective limit is N× — put the limit in a gateway or Redis when you scale out.
+
+**Idempotency keys** — `POST /api/bookings` and `POST /api/bookings/{id}/pay` accept an optional
+`Idempotency-Key` header (any unique string ≤ 100 chars, the UI sends a UUID). `IdempotencyService`
+stores `(user, key, hash of the operation)` in `idempotency_keys` *before* running the request and
+the JSON answer after it:
+
+| Situation | Answer |
+|-----------|--------|
+| first request | runs normally, answer stored |
+| same key, same operation, finished | the stored answer again, header `Idempotent-Replayed: true` |
+| same key while the first is still running | `409 IDEMPOTENCY_IN_PROGRESS` |
+| same key, different operation | `422 IDEMPOTENCY_KEY_REUSED` |
+| first request failed (4xx/5xx) | key is released; a retry runs again |
+
+The unique constraint on `(user_id, idem_key)` makes two *simultaneous* first attempts safe.
+Keys are deleted after 24 h. The browser reuses a key only when the previous attempt hit a
+**network** error (the answer may have been lost); any real answer means the next click is new.
 
 ## 10. API design
 
@@ -471,8 +500,8 @@ Base path `/api`. JSON in and out. Auth: `Authorization: Bearer <jwt>`.
 | `GET /movies/{id}` | public | One movie | 200 | 404 |
 | `GET /movies/{id}/shows?city=` | public | Upcoming shows with free-seat counts | 200 | 404 |
 | `GET /shows/{id}/seats` | public | Seat map + show header | 200 | 404 |
-| `POST /bookings` | user | Hold seats `{showId, showSeatIds[]}`; returns a `PENDING_PAYMENT` booking with `expiresAt` | 201 | 400, 401, 409 `SEAT_UNAVAILABLE` / `SEAT_CONFLICT` |
-| `POST /bookings/{id}/pay` | user | Pay for a hold `{cardHolder, cardNumber, expiry "MM/YY", cvv}` (mock) | 200 | 400 `INVALID_CARD` / `CARD_EXPIRED`, 402 `PAYMENT_DECLINED`, 404, 409 `HOLD_EXPIRED` / `ALREADY_PAID` / `BOOKING_CANCELLED` |
+| `POST /bookings` (header `Idempotency-Key` optional) | user | Hold seats `{showId, showSeatIds[]}`; returns a `PENDING_PAYMENT` booking with `expiresAt` | 201 | 400, 401, 409 `SEAT_UNAVAILABLE` / `SEAT_CONFLICT` |
+| `POST /bookings/{id}/pay` (header `Idempotency-Key` optional) | user | Pay for a hold `{cardHolder, cardNumber, expiry "MM/YY", cvv}` (mock) | 200 | 400 `INVALID_CARD` / `CARD_EXPIRED`, 402 `PAYMENT_DECLINED`, 404, 409 `HOLD_EXPIRED` / `ALREADY_PAID` / `BOOKING_CANCELLED` |
 | `GET /bookings/{id}` | user | One of my bookings | 200 | 404 |
 | `GET /bookings/me` | user | My bookings, newest first | 200 | 401 |
 | `DELETE /bookings/{id}` | user | Cancel my booking, or release my hold | 200 | 404, 409 `ALREADY_CANCELLED` / `HOLD_EXPIRED` / `SHOW_STARTED` |
@@ -486,9 +515,10 @@ Base path `/api`. JSON in and out. Auth: `Authorization: Bearer <jwt>`.
   "message": "Some of the selected seats are no longer available", "details": ["A5", "A6"] }
 ```
 
-Status code conventions: 400 validation, 401 missing/invalid token, 403 wrong role,
+Status code conventions: 400 validation, 401 missing/invalid token, 402 card declined, 403 wrong role,
 404 unknown resource (also used for "not your booking" to avoid leaking existence),
-409 state conflict (seats, duplicate e-mail, overlap).
+409 state conflict (seats, duplicate e-mail, overlap, idempotent request still running),
+422 idempotency key reused for another request, 429 rate limit (see `Retry-After`).
 
 ## 11. Security design
 
@@ -535,22 +565,32 @@ core flow from those consumers.
   "totalAmount": 500.00, "occurredAt": "2026-10-23T13:48:05Z" }
 ```
 
-### 12.3 Flow
-1. `BookingService` publishes an in-process Spring event *inside* the transaction.
-2. `BookingEventRelay` (`@TransactionalEventListener(AFTER_COMMIT)`) fires **only if the DB commit
-   succeeded**, so no event ever announces a booking that was rolled back.
-3. `KafkaBookingEventPublisher` serialises to JSON and sends to Kafka (errors are logged, not thrown).
+### 12.3 Flow (transactional outbox, v0.3)
+1. `BookingService.pay` writes the event as a row in `outbox_events` (`OutboxWriter`) **in the same
+   transaction** that confirms the booking. Both commit, or neither does.
+2. `OutboxRelay` runs every second (`cinereserve.outbox.poll-ms`), reads unsent rows oldest first
+   and hands each to the `BookingEventPublisher`.
+3. `KafkaBookingEventPublisher` sends it and **waits for the broker's ack** (`acks=all`). Only then
+   is the row marked `published_at`. On an error the row keeps `attempts`/`last_error` and the
+   batch stops, so later events never overtake an earlier one; the next poll retries.
 4. `BookingNotificationConsumer` (`@KafkaListener`, group `notification-service`) logs the
-   "confirmation e-mail". Consumers must be **idempotent** (dedupe on `bookingId`) because Kafka
-   is at-least-once.
+   "confirmation e-mail". Delivery is **at-least-once** (a crash after the send but before marking
+   the row re-sends it), so the consumer skips `bookingId`s it has already handled.
+5. If the consumer **throws** (bad JSON, missing fields), `KafkaErrorHandlingConfig` retries it
+   3 times, 1 s apart, then publishes the original record to **`booking.confirmed.DLT`** (same
+   partition, with exception headers) and moves on, so one poison message cannot block the
+   partition. A second listener logs dead letters; in production that would alert someone.
 
 Without the `kafka` profile, `LoggingBookingEventPublisher` is used instead, so the base JAR runs
 with no broker at all. The switch is the property `cinereserve.kafka.enabled`.
 
-### 12.4 Known gap and the production fix
-Crash between COMMIT and the Kafka send → the event is lost. The industry fix is the
-**Transactional Outbox**: insert the event into an `outbox` table in the *same* transaction as the
-booking, and let a poller/Debezium relay publish it. Planned for v0.3.
+### 12.4 Remaining limits
+- The relay assumes **one** app instance is polling. With several, two could send the same row
+  (harmless thanks to the idempotent consumer, but wasteful); add `FOR UPDATE SKIP LOCKED` to the
+  poll query or a leader lock. Debezium (reading the DB log) is the heavier alternative.
+- Sent rows are kept for auditing; a production system would archive or delete old ones.
+- The consumer's "already handled" set is in memory (last 10 000 ids); a real notification
+  service would store it in its own database.
 
 ## 13. Frontend architecture
 
@@ -670,8 +710,8 @@ sequenceDiagram
 | Version | Content |
 |---------|---------|
 | v0.1 | Everything in §1 "in scope": runnable JAR, row-lock booking, JWT, React UI, Kafka event, Docker. |
-| **v0.2 (this release)** | Seat holds with expiry and a mock payment step; Flyway migrations instead of `ddl-auto`. |
-| v0.3 | Transactional outbox, idempotency keys, rate limiting, dead-letter topic. |
+| v0.2 | Seat holds with expiry and a mock payment step; Flyway migrations instead of `ddl-auto`. |
+| **v0.3 (this release)** | Transactional outbox, idempotency keys, rate limiting, dead-letter topic; card charged outside the seat locks. |
 | v0.4 | Admin UI (theatres, screens, shows), pricing tiers, React Query, Vitest tests. |
 | v0.5 | SSE seat updates, Prometheus/Grafana, Testcontainers, k6 load tests, CI pipeline. |
 

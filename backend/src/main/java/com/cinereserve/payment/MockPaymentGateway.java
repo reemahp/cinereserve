@@ -40,6 +40,11 @@ public class MockPaymentGateway {
         return paymentId;
     }
 
+    /** Gives the money back (used when a payment succeeded but the hold was lost meanwhile). */
+    public void refund(String paymentId, BigDecimal amount, String bookingReference) {
+        log.info("Mock refund of {} for booking {} (payment {})", amount, bookingReference, paymentId);
+    }
+
     /** The checksum every real card number satisfies. */
     static boolean passesLuhn(String digits) {
         int sum = 0;

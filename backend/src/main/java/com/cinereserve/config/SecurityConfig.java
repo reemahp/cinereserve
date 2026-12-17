@@ -2,6 +2,7 @@ package com.cinereserve.config;
 
 import com.cinereserve.auth.JwtAuthFilter;
 import com.cinereserve.auth.JwtService;
+import com.cinereserve.ratelimit.RateLimitFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -29,7 +30,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService,
+                                                   RateLimitFilter rateLimitFilter) throws Exception {
         http
                 // No cookies/sessions -> the browser-forgery attack CSRF protects against does not apply.
                 .csrf(csrf -> csrf.disable())
@@ -49,7 +51,9 @@ public class SecurityConfig {
                                 writeError(response, 401, "UNAUTHORIZED", "Authentication required"))
                         .accessDeniedHandler((request, response, ex) ->
                                 writeError(response, 403, "FORBIDDEN", "You do not have permission to do that")))
-                .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
+                // after JWT, so a logged-in user is limited per account rather than per IP
+                .addFilterAfter(rateLimitFilter, JwtAuthFilter.class);
         return http.build();
     }
 
@@ -69,6 +73,7 @@ public class SecurityConfig {
         config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
+        config.setExposedHeaders(List.of("Retry-After", "Idempotent-Replayed"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", config);
         return source;

@@ -4,6 +4,7 @@ import com.cinereserve.auth.AuthUser;
 import com.cinereserve.booking.BookingDtos.BookingDto;
 import com.cinereserve.booking.BookingDtos.BookingRequest;
 import com.cinereserve.booking.BookingDtos.PaymentRequest;
+import com.cinereserve.idempotency.IdempotencyService;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,23 +24,31 @@ import org.springframework.web.bind.annotation.RestController;
 public class BookingController {
 
     private final BookingService bookingService;
+    private final IdempotencyService idempotency;
 
-    public BookingController(BookingService bookingService) {
+    public BookingController(BookingService bookingService, IdempotencyService idempotency) {
         this.bookingService = bookingService;
+        this.idempotency = idempotency;
     }
 
     /** Step 1: hold seats. Answers 201 with a PENDING_PAYMENT booking and its expiresAt. */
     @PostMapping
     public ResponseEntity<BookingDto> hold(@AuthenticationPrincipal AuthUser user,
+                                           @RequestHeader(name = IdempotencyService.HEADER, required = false) String key,
                                            @Valid @RequestBody BookingRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(bookingService.hold(user.id(), request));
+        String operation = "hold:" + request.showId() + ":"
+                + request.showSeatIds().stream().distinct().sorted().toList();
+        return idempotency.run(user.id(), key, operation, BookingDto.class, () ->
+                ResponseEntity.status(HttpStatus.CREATED).body(bookingService.hold(user.id(), request)));
     }
 
     /** Step 2: pay for the hold (mock payment). Answers the CONFIRMED booking. */
     @PostMapping("/{id}/pay")
-    public BookingDto pay(@AuthenticationPrincipal AuthUser user, @PathVariable Long id,
-                          @Valid @RequestBody PaymentRequest payment) {
-        return bookingService.pay(user.id(), id, payment);
+    public ResponseEntity<BookingDto> pay(@AuthenticationPrincipal AuthUser user, @PathVariable Long id,
+                                          @RequestHeader(name = IdempotencyService.HEADER, required = false) String key,
+                                          @Valid @RequestBody PaymentRequest payment) {
+        return idempotency.run(user.id(), key, "pay:" + id, BookingDto.class, () ->
+                ResponseEntity.ok(bookingService.pay(user.id(), id, payment)));
     }
 
     @GetMapping("/{id}")

@@ -75,16 +75,29 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
+  /** Makes a POST safe to retry: the server answers a repeat with the first result (see newIdempotencyKey). */
+  idempotencyKey?: string;
+}
+
+/**
+ * A random key for one user action ("hold these seats", "pay this booking"). Send the SAME key when
+ * you retry the same action after a network error; make a NEW key for a new action.
+ */
+export function newIdempotencyKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body } = options;
+  const { method = "GET", body, idempotencyKey } = options;
 
   // Destructuring + default value (LESSON 1): `method` is "GET" unless the caller says otherwise.
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
   let response: Response;
   try {
@@ -115,6 +128,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (response.status === 401 && token) {
       tokenStore.clear();
       onUnauthorized?.();
+    }
+    if (response.status === 429 && code === "HTTP_429") {
+      message = "Too many requests. Please wait a moment and try again.";
     }
     throw new ApiError(response.status, code, message, details);
   }
