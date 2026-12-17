@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api/endpoints";
-import { useApi } from "../hooks/useApi";
+import { useCities, useMovie, useShows } from "../api/queries";
+import { toApiError } from "../api/client";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { dayKey, formatDay, formatDuration, formatMoney, formatTime, groupBy } from "../lib/format";
@@ -16,13 +16,13 @@ export function MovieDetailPage() {
   const movieId = Number(params.id);
   const [city, setCity] = useState("");
 
-  const movie = useApi(() => api.getMovie(movieId), [movieId]);
-  const shows = useApi(() => api.getShows(movieId, city || undefined), [movieId, city]);
-  const cities = useApi(() => api.getCities(), []);
+  const movie = useMovie(movieId);
+  const shows = useShows(movieId, city || undefined);
+  const cities = useCities();
 
-  if (movie.loading) return <Spinner label="Loading movie..." />;
+  if (movie.isPending) return <Spinner label="Loading movie..." />;
   if (movie.error || !movie.data) {
-    return <ErrorMessage error={movie.error ?? "Movie not found"} onRetry={movie.reload} />;
+    return <ErrorMessage error={movie.error ? toApiError(movie.error) : "Movie not found"} onRetry={() => movie.refetch()} />;
   }
   const m = movie.data;
 
@@ -54,8 +54,8 @@ export function MovieDetailPage() {
           </select>
         </div>
 
-        {shows.loading && <Spinner label="Loading showtimes..." />}
-        {shows.error && <ErrorMessage error={shows.error} onRetry={shows.reload} />}
+        {shows.isPending && <Spinner label="Loading showtimes..." />}
+        {shows.error && <ErrorMessage error={toApiError(shows.error)} onRetry={() => shows.refetch()} />}
         {shows.data && shows.data.length === 0 && (
           <p className="rounded-lg border border-dashed border-slate-300 py-10 text-center text-slate-500">
             No upcoming shows{city ? ` in ${city}` : ""}.
@@ -105,7 +105,7 @@ function ShowButton({ show }: { show: Show }) {
     <>
       <span className="block text-sm font-semibold">{formatTime(show.startTime)}</span>
       <span className="block text-xs text-slate-500">
-        {show.screenName} · {formatMoney(show.price)}
+        {show.screenName} · from {formatMoney(show.price)}
       </span>
       <span className={`block text-xs ${soldOut ? "text-rose-600" : show.freeSeats < 10 ? "text-amber-600" : "text-emerald-600"}`}>
         {soldOut ? "Sold out" : `${show.freeSeats} seats left`}

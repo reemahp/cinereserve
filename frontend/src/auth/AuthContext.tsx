@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/endpoints";
 import { setUnauthorizedHandler, tokenStore } from "../api/client";
 import type { AuthResponse, User } from "../types";
@@ -30,6 +31,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(() => tokenStore.get() !== null);
+  const queryClient = useQueryClient();
 
   // Restore the session after a page reload.
   useEffect(() => {
@@ -43,9 +45,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // If any API call gets a 401 with a token, client.ts calls this and we drop the user.
   useEffect(() => {
-    setUnauthorizedHandler(() => setUser(null));
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      queryClient.clear();
+    });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [queryClient]);
 
   const startSession = useCallback((response: AuthResponse) => {
     tokenStore.set(response.token);
@@ -66,7 +71,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     tokenStore.clear();
     setUser(null);
-  }, []);
+    queryClient.clear(); // the next person on this browser must not see this user's cached bookings
+  }, [queryClient]);
 
   // useMemo: only create a new object when something really changed, so consumers do not re-render needlessly.
   const value = useMemo(

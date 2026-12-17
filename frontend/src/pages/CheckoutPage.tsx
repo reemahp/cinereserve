@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/endpoints";
+import { keys, useBooking } from "../api/queries";
 import { newIdempotencyKey, toApiError } from "../api/client";
 import type { ApiError } from "../api/client";
-import { useApi } from "../hooks/useApi";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { formatDateTime, formatMoney } from "../lib/format";
+import { formatCardNumber, formatExpiry, secondsUntil } from "../lib/card";
 
 /** Seconds left until `iso`, updated every second. Never below 0. */
 function useSecondsLeft(iso: string | undefined): number | null {
-  const compute = () => (iso ? Math.max(0, Math.floor((new Date(iso).getTime() - Date.now()) / 1000)) : null);
+  const compute = () => (iso ? secondsUntil(iso) : null);
   const [seconds, setSeconds] = useState(compute);
   useEffect(() => {
     setSeconds(compute());
@@ -23,16 +25,6 @@ function useSecondsLeft(iso: string | undefined): number | null {
   return seconds;
 }
 
-/** "4 2424 2424..." -> "4242 4242 4242 4242" (groups of 4, digits only, max 19 digits). */
-const formatCardNumber = (value: string) =>
-  value.replace(/\D/g, "").slice(0, 19).replace(/(\d{4})(?=\d)/g, "$1 ");
-
-/** "1240" -> "12/40" */
-const formatExpiry = (value: string) => {
-  const digits = value.replace(/\D/g, "").slice(0, 4);
-  return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
-};
-
 /**
  * Step 2 of buying tickets. The seats are already HELD for us (step 1 happened on the seat page);
  * we show a countdown until the hold runs out and a MOCK card form. No real money moves:
@@ -41,38 +33,43 @@ const formatExpiry = (value: string) => {
 export function CheckoutPage() {
   const bookingId = Number(useParams().id);
   const navigate = useNavigate();
-  const { data: booking, loading, error, reload } = useApi(() => api.getBooking(bookingId), [bookingId]);
+  const queryClient = useQueryClient();
+  const { data: booking, isPending, error, refetch } = useBooking(bookingId);
   const secondsLeft = useSecondsLeft(booking?.status === "PENDING_PAYMENT" ? booking.expiresAt : undefined);
 
   const [cardHolder, setCardHolder] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [expiry, setExpiry] = useState("");
   const [cvv, setCvv] = useState("");
-  const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<ApiError | null>(null);
   // Protects against paying twice when a response is lost and the user clicks "Pay" again.
   const payKey = useRef<string | null>(null);
 
-  if (loading && !booking) return <Spinner label="Loading your booking..." />;
-  if (error && !booking) return <ErrorMessage error={error} onRetry={reload} />;
+  const pay = useMutation({
+    mutationFn: (key: string) => api.payBooking(bookingId, { cardHolder, cardNumber, expiry, cvv }, key),
+    onSuccess: (paid) => {
+      queryClient.invalidateQueries({ queryKey: keys.bookings });
+      navigate("/bookings", { state: { justBooked: paid.reference } });
+    },
+    onError: (err) => {
+      const apiErr = toApiError(err);
+      if (apiErr.code !== "NETWORK") payKey.current = null; // e.g. declined: the next try is a new payment
+      setPayError(apiErr);
+    },
+  });
+  const paying = pay.isPending;
+
+  if (isPending) return <Spinner label="Loading your booking..." />;
+  if (error && !booking) return <ErrorMessage error={toApiError(error)} onRetry={() => refetch()} />;
   if (!booking) return null;
 
   const expired = booking.status === "EXPIRED" || (booking.status === "PENDING_PAYMENT" && secondsLeft === 0);
 
-  const handlePay = async (e: FormEvent) => {
+  const handlePay = (e: FormEvent) => {
     e.preventDefault();
-    setPaying(true);
     setPayError(null);
-    try {
-      payKey.current ??= newIdempotencyKey();
-      const paid = await api.payBooking(booking.id, { cardHolder, cardNumber, expiry, cvv }, payKey.current);
-      navigate("/bookings", { state: { justBooked: paid.reference } });
-    } catch (err) {
-      const apiErr = toApiError(err);
-      if (apiErr.code !== "NETWORK") payKey.current = null; // e.g. declined: the next try is a new payment
-      setPayError(apiErr);
-      setPaying(false);
-    }
+    payKey.current ??= newIdempotencyKey();
+    pay.mutate(payKey.current);
   };
 
   const handleGiveUp = async () => {
@@ -81,6 +78,7 @@ export function CheckoutPage() {
     } catch {
       /* the hold expires on its own anyway */
     }
+    queryClient.invalidateQueries({ queryKey: keys.bookings });
     navigate(`/shows/${booking.showId}`);
   };
 

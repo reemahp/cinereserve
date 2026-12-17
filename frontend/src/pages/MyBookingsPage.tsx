@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/endpoints";
 import { toApiError } from "../api/client";
-import { useApi } from "../hooks/useApi";
+import { keys, useMyBookings } from "../api/queries";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { formatDateTime, formatMoney } from "../lib/format";
@@ -20,22 +21,21 @@ export function MyBookingsPage() {
   const location = useLocation();
   const justBooked = (location.state as { justBooked?: string } | null)?.justBooked;
 
-  const { data, loading, error, reload, refresh } = useApi(() => api.getMyBookings(), []);
-  const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const queryClient = useQueryClient();
+  const { data, isPending, error, refetch } = useMyBookings();
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const handleCancel = async (booking: Booking) => {
+  const cancel = useMutation({
+    mutationFn: (id: number) => api.cancelBooking(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.bookings }),
+    onError: (e) => setActionError(toApiError(e).message),
+  });
+  const cancellingId = cancel.isPending ? cancel.variables : null;
+
+  const handleCancel = (booking: Booking) => {
     if (!window.confirm(`Cancel booking ${booking.reference} for ${booking.movieTitle}?`)) return;
-    setCancellingId(booking.id);
     setActionError(null);
-    try {
-      await api.cancelBooking(booking.id);
-      refresh();
-    } catch (e) {
-      setActionError(toApiError(e).message);
-    } finally {
-      setCancellingId(null);
-    }
+    cancel.mutate(booking.id);
   };
 
   return (
@@ -53,8 +53,8 @@ export function MyBookingsPage() {
         </div>
       )}
 
-      {loading && !data && <Spinner label="Loading your bookings..." />}
-      {error && <ErrorMessage error={error} onRetry={reload} />}
+      {isPending && <Spinner label="Loading your bookings..." />}
+      {error && <ErrorMessage error={toApiError(error)} onRetry={() => refetch()} />}
 
       {data && data.length === 0 && (
         <div className="rounded-lg border border-dashed border-slate-300 py-16 text-center text-slate-500">

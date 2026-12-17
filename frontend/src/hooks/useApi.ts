@@ -4,6 +4,9 @@ import { toApiError } from "../api/client";
 import type { ApiError } from "../api/client";
 
 /**
+ * NOTE: since v0.4 the pages use React Query (src/api/queries.ts). This hook is kept as Lesson 3
+ * material: it shows by hand what React Query does for you.
+ *
  * LESSON 2 + 3: a custom hook that gives any page the same three things for a server call:
  *   data, loading, error  (+ reload() and a flicker-free refresh()).
  *

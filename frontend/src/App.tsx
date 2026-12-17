@@ -1,6 +1,11 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { ProtectedRoute } from "./auth/ProtectedRoute";
+import { AdminRoute } from "./auth/AdminRoute";
+import { AdminPage } from "./pages/admin/AdminPage";
+import { AdminShowsPage } from "./pages/admin/AdminShowsPage";
+import { AdminMoviesPage } from "./pages/admin/AdminMoviesPage";
+import { AdminTheatresPage } from "./pages/admin/AdminTheatresPage";
 import { MoviesPage } from "./pages/MoviesPage";
 import { MovieDetailPage } from "./pages/MovieDetailPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -29,6 +34,15 @@ export default function App() {
           <Route path="/shows/:id" element={<SeatSelectionPage />} />
           <Route path="/checkout/:id" element={<CheckoutPage />} />
           <Route path="/bookings" element={<MyBookingsPage />} />
+        </Route>
+
+        <Route element={<AdminRoute />}>
+          <Route path="/admin" element={<AdminPage />}>
+            <Route index element={<Navigate to="shows" replace />} />
+            <Route path="shows" element={<AdminShowsPage />} />
+            <Route path="movies" element={<AdminMoviesPage />} />
+            <Route path="theatres" element={<AdminTheatresPage />} />
+          </Route>
         </Route>
 
         <Route path="*" element={<NotFoundPage />} />

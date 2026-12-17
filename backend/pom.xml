@@ -13,7 +13,7 @@
 
   <groupId>com.cinereserve</groupId>
   <artifactId>cinereserve</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
   <name>cinereserve</name>
   <description>CineReserve - movie ticket booking</description>
 

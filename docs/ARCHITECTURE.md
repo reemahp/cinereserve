@@ -1,6 +1,6 @@
 # CineReserve — Architecture Document
 
-**Version:** 1.2 (matches code release v0.3.0)
+**Version:** 1.3 (matches code release v0.4.0)
 **Status:** Living document — update it whenever a design decision changes.
 
 > Tip for VS Code: install the extension **"Markdown Preview Mermaid Support"** so the
@@ -273,6 +273,14 @@ erDiagram
                timestamp created_at }
 ```
 
+### 7.0 Seat tiers and prices (v0.4)
+`seats.tier` is `STANDARD`, `PREMIUM` or `RECLINER`; when an admin creates a screen, the last
+`reclinerRows` rows become recliners and the `premiumRows` rows in front of them premium.
+`shows.price` is the standard price, `shows.premium_price` / `shows.recliner_price` the others
+(default 1.5× and 2×). A booking's `total_amount` is the sum of `show.priceFor(seat.tier)` over its
+seats, computed under the same row locks as the hold. Migration `V4__pricing_tiers.sql` back-fills
+existing shows with the default factors.
+
 ### 7.1 Why `SHOW_SEATS` exists
 
 `SEATS` is the physical layout of a screen (row A, number 5). A seat's *availability*
@@ -505,8 +513,14 @@ Base path `/api`. JSON in and out. Auth: `Authorization: Bearer <jwt>`.
 | `GET /bookings/{id}` | user | One of my bookings | 200 | 404 |
 | `GET /bookings/me` | user | My bookings, newest first | 200 | 401 |
 | `DELETE /bookings/{id}` | user | Cancel my booking, or release my hold | 200 | 404, 409 `ALREADY_CANCELLED` / `HOLD_EXPIRED` / `SHOW_STARTED` |
+| `GET /admin/movies` | admin | All movies (also without shows) | 200 | 403 |
 | `POST /admin/movies` | admin | Create movie | 201 | 400, 403 |
-| `POST /admin/shows` | admin | Schedule show (creates seat inventory) | 201 | 400, 403, 409 `SCREEN_BUSY` |
+| `PUT /admin/movies/{id}` | admin | Edit movie | 200 | 400, 403, 404 |
+| `POST /admin/theatres` | admin | Create theatre `{name, city, address}` | 201 | 400, 403 |
+| `POST /admin/theatres/{id}/screens` | admin | Create screen + seats `{name, rows, seatsPerRow, premiumRows, reclinerRows}` | 201 | 400 `INVALID_LAYOUT`, 403, 404 |
+| `GET /admin/shows?days=7` | admin | Upcoming shows, all theatres, with sold counts | 200 | 403 |
+| `POST /admin/shows` | admin | Schedule show `{movieId, screenId, startTime, price, premiumPrice?, reclinerPrice?}` (creates seat inventory) | 201 | 400, 403, 409 `SCREEN_BUSY` |
+| `DELETE /admin/shows/{id}` | admin | Delete a show nobody has booked | 204 | 403, 404, 409 `SHOW_HAS_BOOKINGS` |
 
 **Error body**
 
@@ -623,13 +637,19 @@ frontend/src
 | `/login`, `/register` | Auth forms | public |
 | `/shows/:id` | Seat selection, holds seats | **protected** |
 | `/checkout/:id` | Hold countdown + mock card payment | **protected** |
+| `/admin/shows`, `/admin/movies`, `/admin/theatres` | Admin: schedule/delete shows, add/edit movies, add theatres and screens | **ADMIN only** (`AdminRoute`) |
 | `/bookings` | My bookings | **protected** |
 | `*` | Not found | public |
 
 ### 13.3 State management
-Local component state (`useState`) for UI, one React Context for the authenticated user, and a
-small `useApi` hook for server data. No Redux/React Query in v0.1 — the app is small and the goal
-is to learn the primitives; React Query is the natural next step (listed in the lessons).
+Local component state (`useState`) for UI, one React Context for the authenticated user, and
+**TanStack Query** (React Query, since v0.4) for all server data: `src/api/queries.ts` holds every
+query key and hook. Rules: query keys are arrays built only in `keys`; after a mutation invalidate
+the narrowest key that covers what changed (`keys.bookings`, `["admin","shows"]`, ...); the seat map
+is `staleTime: 0` + `refetchInterval: 5000`; failed queries retry only for network/5xx errors;
+mutations never retry automatically (a hold or payment must not be repeated silently — the
+idempotency key protects the explicit user retry); logout calls `queryClient.clear()`.
+No Redux: nothing in the app is global client state except "who is logged in".
 
 ### 13.4 Auth flow in the browser
 
@@ -702,7 +722,8 @@ sequenceDiagram
 | Concurrency (most important) | 20 threads same seat → 1 winner; disjoint seats → all win; reversed seat order → no deadlock | JUnit 5 + `@SpringBootTest` |
 | Service/integration | Auth flow, booking, cancel | Spring Boot Test, H2 (switchable to Testcontainers/Postgres) |
 | API smoke | `requests.http` (REST Client extension) | VS Code |
-| Frontend | Type-check on build (`tsc`), manual flows | Vitest + Testing Library planned (v0.4) |
+| Frontend | Pure helpers, API client, `SeatGrid`, `SeatSelectionPage` with mocked API; `tsc` on build | Vitest + Testing Library + jsdom (`npm test`) |
+| Admin + pricing | Theatre → screen with tiers → show with tier prices → booking total; role checks | `AdminAndPricingTest` (MockMvc) |
 | Load | k6 script: N virtual users racing for seats | planned |
 
 ## 17. Roadmap
@@ -711,8 +732,8 @@ sequenceDiagram
 |---------|---------|
 | v0.1 | Everything in §1 "in scope": runnable JAR, row-lock booking, JWT, React UI, Kafka event, Docker. |
 | v0.2 | Seat holds with expiry and a mock payment step; Flyway migrations instead of `ddl-auto`. |
-| **v0.3 (this release)** | Transactional outbox, idempotency keys, rate limiting, dead-letter topic; card charged outside the seat locks. |
-| v0.4 | Admin UI (theatres, screens, shows), pricing tiers, React Query, Vitest tests. |
+| v0.3 | Transactional outbox, idempotency keys, rate limiting, dead-letter topic; card charged outside the seat locks. |
+| **v0.4 (this release)** | Admin UI (theatres, screens, shows, movies), seat tiers with per-show prices, React Query, Vitest tests. |
 | v0.5 | SSE seat updates, Prometheus/Grafana, Testcontainers, k6 load tests, CI pipeline. |
 
 ## 18. Decision log (ADRs)

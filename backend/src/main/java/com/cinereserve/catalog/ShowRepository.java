@@ -25,6 +25,11 @@ public interface ShowRepository extends JpaRepository<Show, Long> {
             + "where s.id = :id")
     Optional<Show> findByIdWithDetails(@Param("id") Long id);
 
+    /** Every show starting in [from, until), with details, for the admin list. */
+    @Query("select s from Show s join fetch s.movie join fetch s.screen sc join fetch sc.theatre "
+            + "where s.startTime >= :from and s.startTime < :until order by s.startTime")
+    List<Show> findAllBetween(@Param("from") Instant from, @Param("until") Instant until);
+
     /** How many shows on this screen overlap the time window [start, end)? Must be 0 to schedule. */
     @Query("select count(s) from Show s "
             + "where s.screen.id = :screenId and s.startTime < :end and s.endTime > :start")

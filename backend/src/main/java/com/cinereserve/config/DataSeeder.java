@@ -1,13 +1,12 @@
 package com.cinereserve.config;
 
 import com.cinereserve.catalog.AdminService;
+import com.cinereserve.catalog.CatalogDtos.CreateScreenRequest;
 import com.cinereserve.catalog.CatalogDtos.CreateShowRequest;
 import com.cinereserve.catalog.Movie;
 import com.cinereserve.catalog.MovieRepository;
 import com.cinereserve.catalog.Screen;
 import com.cinereserve.catalog.ScreenRepository;
-import com.cinereserve.catalog.Seat;
-import com.cinereserve.catalog.SeatRepository;
 import com.cinereserve.catalog.Theatre;
 import com.cinereserve.catalog.TheatreRepository;
 import com.cinereserve.user.Role;
@@ -50,19 +49,17 @@ public class DataSeeder implements ApplicationRunner {
     private final MovieRepository movieRepository;
     private final TheatreRepository theatreRepository;
     private final ScreenRepository screenRepository;
-    private final SeatRepository seatRepository;
     private final AdminService adminService;
 
     public DataSeeder(UserRepository userRepository, PasswordEncoder passwordEncoder,
                       MovieRepository movieRepository, TheatreRepository theatreRepository,
-                      ScreenRepository screenRepository, SeatRepository seatRepository,
+                      ScreenRepository screenRepository,
                       AdminService adminService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.movieRepository = movieRepository;
         this.theatreRepository = theatreRepository;
         this.screenRepository = screenRepository;
-        this.seatRepository = seatRepository;
         this.adminService = adminService;
     }
 
@@ -124,17 +121,10 @@ public class DataSeeder implements ApplicationRunner {
         }
     }
 
-    /** Creates a screen plus its physical seats: rows A, B, C... with numbers 1..seatsPerRow. */
+    /** Creates a screen plus its seats. The back row is RECLINER, the 2 rows in front of it PREMIUM. */
     private Screen createScreen(Theatre theatre, String name, int rows, int seatsPerRow) {
-        Screen screen = screenRepository.save(new Screen(theatre, name, rows, seatsPerRow));
-        List<Seat> seats = new ArrayList<>();
-        for (int r = 0; r < rows; r++) {
-            String rowLabel = String.valueOf((char) ('A' + r));
-            for (int n = 1; n <= seatsPerRow; n++) {
-                seats.add(new Seat(screen, rowLabel, n));
-            }
-        }
-        seatRepository.saveAll(seats);
-        return screen;
+        Long id = adminService.createScreen(theatre.getId(),
+                new CreateScreenRequest(name, rows, seatsPerRow, 2, 1)).id();
+        return screenRepository.findById(id).orElseThrow();
     }
 }

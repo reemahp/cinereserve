@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -37,4 +38,8 @@ public interface ShowSeatRepository extends JpaRepository<ShowSeat, Long> {
     List<Object[]> countAvailableByShowIds(@Param("showIds") Collection<Long> showIds);
 
     long countByShowIdAndStatus(Long showId, SeatStatus status);
+
+    @Modifying
+    @Query("delete from ShowSeat ss where ss.show.id = :showId")
+    void deleteByShowId(@Param("showId") Long showId);
 }

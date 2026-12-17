@@ -2,6 +2,8 @@ package com.cinereserve.catalog;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -34,14 +36,27 @@ public class Seat {
     @Column(name = "seat_number", nullable = false)
     private int seatNumber;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private SeatTier tier = SeatTier.STANDARD;
+
     protected Seat() {
         // required by JPA
     }
 
     public Seat(Screen screen, String rowLabel, int seatNumber) {
+        this(screen, rowLabel, seatNumber, SeatTier.STANDARD);
+    }
+
+    public Seat(Screen screen, String rowLabel, int seatNumber, SeatTier tier) {
         this.screen = screen;
         this.rowLabel = rowLabel;
         this.seatNumber = seatNumber;
+        this.tier = tier;
+    }
+
+    public SeatTier getTier() {
+        return tier;
     }
 
     public Long getId() {

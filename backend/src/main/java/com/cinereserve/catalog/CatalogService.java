@@ -96,12 +96,13 @@ public class CatalogService {
         // A hold that ran out is shown as AVAILABLE straight away, even before the expiry job tidies it up.
         List<SeatDto> seats = showSeats.stream()
                 .map(ss -> new SeatDto(ss.getId(), ss.getSeat().getLabel(), ss.getSeat().getRowLabel(),
-                        ss.getSeat().getSeatNumber(), ss.visibleStatusAt(now).name()))
+                        ss.getSeat().getSeatNumber(), ss.visibleStatusAt(now).name(),
+                        ss.getSeat().getTier().name(), show.priceFor(ss.getSeat().getTier())))
                 .toList();
         return new SeatMapDto(ShowDto.from(show, free), seats);
     }
 
-    private Map<Long, Integer> freeSeatCounts(List<Show> shows) {
+    Map<Long, Integer> freeSeatCounts(List<Show> shows) {
         Map<Long, Integer> result = new HashMap<>();
         if (shows.isEmpty()) {
             return result;

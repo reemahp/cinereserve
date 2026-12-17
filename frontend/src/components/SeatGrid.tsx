@@ -1,5 +1,12 @@
-import type { Seat } from "../types";
-import { groupBy } from "../lib/format";
+import type { Seat, SeatTier } from "../types";
+import { formatMoney, groupBy } from "../lib/format";
+
+/** Border colour of a free seat shows its tier; recliners are also drawn wider. */
+const TIER_STYLE: Record<SeatTier, { free: string; width: string; name: string }> = {
+  STANDARD: { free: "border-slate-300", width: "w-8", name: "Standard" },
+  PREMIUM: { free: "border-violet-400", width: "w-8", name: "Premium" },
+  RECLINER: { free: "border-amber-500", width: "w-11", name: "Recliner" },
+};
 
 interface Props {
   seats: Seat[];
@@ -14,6 +21,8 @@ interface Props {
  */
 export function SeatGrid({ seats, selected, onToggle }: Props) {
   const rows = groupBy(seats, (seat) => seat.row);
+  // One legend entry per tier that this screen has, with its price for this show.
+  const tiers = [...new Map(seats.map((seat) => [seat.tier, seat.price])).entries()];
 
   return (
     <div className="space-y-6">
@@ -37,16 +46,17 @@ export function SeatGrid({ seats, selected, onToggle }: Props) {
                 ? "cursor-not-allowed bg-slate-200 text-slate-400"
                 : isSelected
                   ? "bg-indigo-600 text-white shadow"
-                  : "border border-slate-300 bg-white text-slate-700 hover:border-indigo-500 hover:bg-indigo-50";
+                  : `border-2 ${TIER_STYLE[seat.tier].free} bg-white text-slate-700 hover:border-indigo-500 hover:bg-indigo-50`;
               return (
                 <button
                   key={seat.id}
                   type="button"
                   disabled={isBooked}
                   onClick={() => onToggle(seat)}
-                  aria-label={`Seat ${seat.label}${isHeld ? " (on hold)" : isBooked ? " (booked)" : isSelected ? " (selected)" : ""}`}
+                  aria-label={`Seat ${seat.label}, ${TIER_STYLE[seat.tier].name} ${formatMoney(seat.price)}${isHeld ? " (on hold)" : isBooked ? " (booked)" : isSelected ? " (selected)" : ""}`}
                   aria-pressed={isSelected}
-                  className={`h-8 w-8 shrink-0 rounded-md text-[11px] font-medium transition ${style}`}
+                  data-tier={seat.tier}
+                  className={`h-8 ${TIER_STYLE[seat.tier].width} shrink-0 rounded-md text-[11px] font-medium transition ${style}`}
                 >
                   {seat.number}
                 </button>
@@ -57,7 +67,9 @@ export function SeatGrid({ seats, selected, onToggle }: Props) {
       </div>
 
       <div className="flex flex-wrap justify-center gap-4 text-xs text-slate-600">
-        <Legend className="border border-slate-300 bg-white" label="Available" />
+        {tiers.map(([tier, price]) => (
+          <Legend key={tier} className={`border-2 ${TIER_STYLE[tier].free} bg-white`} label={`${TIER_STYLE[tier].name} ${formatMoney(price)}`} />
+        ))}
         <Legend className="bg-indigo-600" label="Selected" />
         <Legend className="bg-amber-100" label="On hold" />
         <Legend className="bg-slate-200" label="Booked" />

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/endpoints";
 import { newIdempotencyKey, toApiError } from "../api/client";
 import type { ApiError } from "../api/client";
-import { useApi } from "../hooks/useApi";
+import { keys, useSeatMap } from "../api/queries";
 import { SeatGrid } from "../components/SeatGrid";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
@@ -11,11 +12,10 @@ import { formatDateTime, formatMoney } from "../lib/format";
 import type { Seat } from "../types";
 
 const MAX_SEATS = 6; // keep in sync with cinereserve.booking.max-seats on the server
-const POLL_MS = 5000;
 
 /**
  * Seat picker + booking. This page shows the "many users, one seat" problem from the user's side:
- *   1. the seat map is refreshed every 5 s (so you see seats other people have just taken)
+ *   1. the seat map is refreshed every 5 s by React Query (so you see seats other people have just taken)
  *   2. "Continue" HOLDS the seats for a few minutes and takes you to the checkout page to pay
  *   3. if you click "Continue" and somebody else was faster, the server answers 409 SEAT_UNAVAILABLE;
  *      we show which seats were lost, refresh the map and let you pick again.
@@ -24,19 +24,14 @@ export function SeatSelectionPage() {
   const showId = Number(useParams().id);
   const navigate = useNavigate();
 
-  const { data, loading, error, reload, refresh } = useApi(() => api.getSeatMap(showId), [showId]);
+  const queryClient = useQueryClient();
+  const { data, isPending, error, refetch } = useSeatMap(showId); // polls every 5 s (see api/queries.ts)
+  const refresh = () => queryClient.invalidateQueries({ queryKey: keys.seatMap(showId) });
   const [selected, setSelected] = useState<number[]>([]); // ids of the seats the user clicked
-  const [submitting, setSubmitting] = useState(false);
   const [bookingError, setBookingError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // One Idempotency-Key per "hold these seats" attempt; reused only when retrying after a network error.
   const holdKey = useRef<string | null>(null);
-
-  // Poll the server. The returned cleanup function stops the timer when we leave the page.
-  useEffect(() => {
-    const timer = setInterval(refresh, POLL_MS);
-    return () => clearInterval(timer);
-  }, [refresh]);
 
   // If a seat I selected is taken (held or booked by someone else), un-select it and tell me.
   useEffect(() => {
@@ -48,13 +43,38 @@ export function SeatSelectionPage() {
     }
   }, [data, selected]);
 
-  if (loading && !data) return <Spinner label="Loading seat map..." />;
-  if (error && !data) return <ErrorMessage error={error} onRetry={reload} />;
+  // useMutation: React Query's helper for "do something on the server" (vs. useQuery = "read").
+  const hold = useMutation({
+    mutationFn: (key: string) => api.holdSeats(showId, selected, key),
+    onSuccess: (booking) => {
+      holdKey.current = null;
+      queryClient.invalidateQueries({ queryKey: keys.bookings });
+      navigate(`/checkout/${booking.id}`);
+    },
+    onError: (e) => {
+      const err = toApiError(e);
+      // The server gave a real answer, so the next click is a new attempt. After a NETWORK error we
+      // keep the key: the hold may have succeeded, and retrying with the same key returns that hold.
+      if (err.code !== "NETWORK") holdKey.current = null;
+      setBookingError(err);
+      if (err.code === "SEAT_UNAVAILABLE") {
+        // err.details holds the labels that failed, e.g. ["A5"]. Remove them from the selection.
+        setSelected((current) =>
+          current.filter((id) => !(data?.seats ?? []).some((s) => s.id === id && err.details.includes(s.label))),
+        );
+      }
+      if (err.code === "SEAT_UNAVAILABLE" || err.code === "SEAT_CONFLICT") refresh(); // show the truth
+    },
+  });
+  const submitting = hold.isPending;
+
+  if (isPending) return <Spinner label="Loading seat map..." />;
+  if (error && !data) return <ErrorMessage error={toApiError(error)} onRetry={() => refetch()} />;
   if (!data) return null;
 
   const { show, seats } = data;
   const selectedSeats = seats.filter((seat) => selected.includes(seat.id));
-  const total = selectedSeats.length * show.price;
+  const total = selectedSeats.reduce((sum, seat) => sum + seat.price, 0); // each seat has its tier price
 
   const toggleSeat = (seat: Seat) => {
     holdKey.current = null; // different seats = a different request = a new key
@@ -69,30 +89,12 @@ export function SeatSelectionPage() {
     }
   };
 
-  const handleBook = async () => {
-    setSubmitting(true);
+
+  const handleBook = () => {
     setBookingError(null);
     setNotice(null);
-    try {
-      holdKey.current ??= newIdempotencyKey();
-      const booking = await api.holdSeats(show.id, selected, holdKey.current);
-      holdKey.current = null;
-      navigate(`/checkout/${booking.id}`);
-    } catch (e) {
-      const err = toApiError(e);
-      // The server gave a real answer, so the next click is a new attempt. After a NETWORK error we
-      // keep the key: the hold may have succeeded, and retrying with the same key returns that hold.
-      if (err.code !== "NETWORK") holdKey.current = null;
-      setBookingError(err);
-      if (err.code === "SEAT_UNAVAILABLE") {
-        // err.details holds the labels that failed, e.g. ["A5"]. Remove them from the selection.
-        setSelected((current) =>
-          current.filter((id) => !seats.some((s) => s.id === id && err.details.includes(s.label))),
-        );
-      }
-      if (err.code === "SEAT_UNAVAILABLE" || err.code === "SEAT_CONFLICT") refresh(); // show the truth
-      setSubmitting(false);
-    }
+    holdKey.current ??= newIdempotencyKey();
+    hold.mutate(holdKey.current);
   };
 
   return (
@@ -118,15 +120,13 @@ export function SeatSelectionPage() {
             <div className="flex flex-wrap gap-2">
               {selectedSeats.map((seat) => (
                 <span key={seat.id} className="rounded-md bg-indigo-50 px-2 py-1 text-sm font-semibold text-indigo-700">
-                  {seat.label}
+                  {seat.label} · {formatMoney(seat.price)}
                 </span>
               ))}
             </div>
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
-                <dt className="text-slate-500">
-                  {selectedSeats.length} × {formatMoney(show.price)}
-                </dt>
+                <dt className="text-slate-500">{selectedSeats.length} seat{selectedSeats.length > 1 ? "s" : ""}</dt>
                 <dd className="font-semibold text-slate-900">{formatMoney(total)}</dd>
               </div>
             </dl>

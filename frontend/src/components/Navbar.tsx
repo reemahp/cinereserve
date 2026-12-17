@@ -31,6 +31,11 @@ export function Navbar() {
               My bookings
             </NavLink>
           )}
+          {user?.role === "ADMIN" && (
+            <NavLink to="/admin" className={linkClass}>
+              Admin
+            </NavLink>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

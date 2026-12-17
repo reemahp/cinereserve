@@ -160,12 +160,46 @@ Mobile-first: a plain class applies everywhere; `sm:`/`md:`/`lg:` prefixes apply
 
 ---
 
-## Capstone (after the 4 lessons)
+## Lesson 5 - Server state with React Query (TanStack Query)
 
-Build the missing pieces end to end - each touches backend **and** frontend:
+Since v0.4 the pages no longer use `hooks/useApi.ts` (kept on purpose: it shows what a data hook does
+by hand). They use React Query, set up in `src/main.tsx` (`QueryClientProvider`) and `src/api/queries.ts`.
 
-1. **Seat holds:** "hold for 5 minutes" before paying (design in `ARCHITECTURE.md` §8.7).
-2. **Admin page:** schedule shows from the UI (`POST /api/admin/shows`).
-3. **Live seat updates:** replace polling with Server-Sent Events.
-4. **React Query:** replace `useApi` with TanStack Query and compare the code you delete.
-5. **Tests:** add Vitest + Testing Library; test `groupBy` and the login form.
+- **Queries read.** `useMovies(city, q)` = `useQuery({ queryKey: ["movies", {city, q}], queryFn })`.
+  The *key* identifies the data: two components asking for the same key share one request and one cache entry.
+- **States:** `isPending` (no data yet), `error`, `data`, `refetch()`. Compare `MoviesPage.tsx` with its
+  v0.3 version (`git show v0.3:frontend/src/pages/MoviesPage.tsx`).
+- **Polling for free:** `useSeatMap` sets `refetchInterval: 5000` — the `setInterval` effect is gone.
+- **Mutations change.** `useMutation` in `SeatSelectionPage`, `CheckoutPage`, `MyBookingsPage` and the admin
+  pages. After success we `invalidateQueries` (e.g. `keys.bookings`) and every screen showing bookings refetches.
+- **Logout clears the cache** (`AuthContext.tsx`), so the next person on the same browser never sees old data.
+
+Exercises: (1) set `staleTime: 0` on `useMovies` and watch the Network tab when you switch tabs;
+(2) add an optimistic update to "Cancel" in `MyBookingsPage` (`onMutate` + rollback in `onError`).
+
+## Lesson 6 - Testing with Vitest and Testing Library
+
+`npm test` runs every `*.test.ts(x)` file in a fake browser (jsdom). Config: the `test` block in
+`vite.config.ts`, plus `src/test/setup.ts`.
+
+| File | What it shows |
+|------|---------------|
+| `src/lib/format.test.ts`, `src/lib/card.test.ts` | Pure functions: input → expected output. Start here. |
+| `src/api/client.test.ts` | Faking `fetch` with `vi.stubGlobal` to test headers and error mapping. |
+| `src/components/SeatGrid.test.tsx` | Rendering a component and finding things **the way a user does** (`getByRole`, accessible names). |
+| `src/pages/SeatSelectionPage.test.tsx` | A whole page with React Query + router, the API module replaced with `vi.mock`. |
+
+Rule of thumb: query by role/label/text, not by CSS class; click with `userEvent`; assert on what the
+user would see. Exercises: test `LoginPage` (wrong password shows the error), and `CheckoutPage`'s countdown
+with `vi.useFakeTimers()`.
+
+---
+
+## Capstone
+
+Already built in later versions (read the code and compare with your own attempt): seat holds and payment (v0.2),
+reliability (v0.3), admin pages, pricing tiers, React Query and tests (v0.4). Still open:
+
+1. **Live seat updates:** replace polling with Server-Sent Events (planned for v0.5).
+2. **Optimistic UI** for cancelling a booking (Lesson 5 exercise).
+3. **Accessibility pass:** keyboard-only booking, focus management after navigation.

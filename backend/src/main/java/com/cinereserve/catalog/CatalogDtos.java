@@ -29,9 +29,13 @@ public final class CatalogDtos {
     public record TheatreDto(Long id, String name, String city, String address, List<ScreenDto> screens) {
     }
 
-    /** A show with everything the UI needs to display it. freeSeats = seats still AVAILABLE. */
+    /**
+     * A show with everything the UI needs to display it. freeSeats = seats still AVAILABLE.
+     * price = STANDARD seat price ("from" price); premiumPrice / reclinerPrice for the other tiers.
+     */
     public record ShowDto(Long id, Long movieId, String movieTitle,
                           Instant startTime, Instant endTime, BigDecimal price,
+                          BigDecimal premiumPrice, BigDecimal reclinerPrice,
                           Long screenId, String screenName,
                           Long theatreId, String theatreName, String city,
                           int totalSeats, int freeSeats) {
@@ -40,7 +44,7 @@ public final class CatalogDtos {
             Screen sc = s.getScreen();
             Theatre t = sc.getTheatre();
             return new ShowDto(s.getId(), s.getMovie().getId(), s.getMovie().getTitle(),
-                    s.getStartTime(), s.getEndTime(), s.getPrice(),
+                    s.getStartTime(), s.getEndTime(), s.getPrice(), s.getPremiumPrice(), s.getReclinerPrice(),
                     sc.getId(), sc.getName(),
                     t.getId(), t.getName(), t.getCity(),
                     sc.getRowsCount() * sc.getSeatsPerRow(), freeSeats);
@@ -48,7 +52,8 @@ public final class CatalogDtos {
     }
 
     /** id = ShowSeat id: this is the id the client sends back when booking. */
-    public record SeatDto(Long id, String label, String row, int number, String status) {
+    public record SeatDto(Long id, String label, String row, int number, String status, String tier,
+                          BigDecimal price) {
     }
 
     public record SeatMapDto(ShowDto show, List<SeatDto> seats) {
@@ -65,10 +70,35 @@ public final class CatalogDtos {
             @DecimalMin("0.0") @Max(10) Double rating) {
     }
 
+    /** premiumPrice / reclinerPrice are optional: default 1.5x and 2x the standard price. */
     public record CreateShowRequest(
             @NotNull Long movieId,
             @NotNull Long screenId,
             @NotNull Instant startTime,
-            @NotNull @DecimalMin("0.0") BigDecimal price) {
+            @NotNull @DecimalMin("0.0") BigDecimal price,
+            @DecimalMin("0.0") BigDecimal premiumPrice,
+            @DecimalMin("0.0") BigDecimal reclinerPrice) {
+
+        public CreateShowRequest(Long movieId, Long screenId, Instant startTime, BigDecimal price) {
+            this(movieId, screenId, startTime, price, null, null);
+        }
+    }
+
+    public record CreateTheatreRequest(
+            @NotBlank @Size(max = 200) String name,
+            @NotBlank @Size(max = 100) String city,
+            @Size(max = 255) String address) {
+    }
+
+    /**
+     * A screen of rows x seatsPerRow seats (rows A, B, C...). The LAST rows are the expensive ones:
+     * the back reclinerRows rows are RECLINER, the premiumRows rows in front of them PREMIUM.
+     */
+    public record CreateScreenRequest(
+            @NotBlank @Size(max = 100) String name,
+            @Min(1) @Max(26) int rows,
+            @Min(1) @Max(40) int seatsPerRow,
+            @Min(0) @Max(26) int premiumRows,
+            @Min(0) @Max(26) int reclinerRows) {
     }
 }

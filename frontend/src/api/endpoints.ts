@@ -1,5 +1,19 @@
 import { request } from "./client";
-import type { AuthResponse, Booking, Movie, PaymentDetails, SeatMap, Show, Theatre, User } from "../types";
+import type {
+  AuthResponse,
+  Booking,
+  Movie,
+  MovieInput,
+  PaymentDetails,
+  Screen,
+  ScreenInput,
+  SeatMap,
+  Show,
+  ShowInput,
+  Theatre,
+  TheatreInput,
+  User,
+} from "../types";
 
 /**
  * One typed function per backend endpoint. Pages call `api.getMovies()` and never build URLs or
@@ -49,4 +63,18 @@ export const api = {
   getMyBookings: () => request<Booking[]>("/bookings/me"),
 
   cancelBooking: (id: number) => request<Booking>(`/bookings/${id}`, { method: "DELETE" }),
+
+  // ----- admin (role ADMIN)
+  admin: {
+    getMovies: () => request<Movie[]>("/admin/movies"),
+    createMovie: (movie: MovieInput) => request<Movie>("/admin/movies", { method: "POST", body: movie }),
+    updateMovie: (id: number, movie: MovieInput) =>
+      request<Movie>(`/admin/movies/${id}`, { method: "PUT", body: movie }),
+    createTheatre: (theatre: TheatreInput) => request<Theatre>("/admin/theatres", { method: "POST", body: theatre }),
+    createScreen: (theatreId: number, screen: ScreenInput) =>
+      request<Screen>(`/admin/theatres/${theatreId}/screens`, { method: "POST", body: screen }),
+    getShows: (days: number) => request<Show[]>(`/admin/shows?days=${days}`),
+    createShow: (show: ShowInput) => request<Show>("/admin/shows", { method: "POST", body: show }),
+    deleteShow: (id: number) => request<void>(`/admin/shows/${id}`, { method: "DELETE" }),
+  },
 };

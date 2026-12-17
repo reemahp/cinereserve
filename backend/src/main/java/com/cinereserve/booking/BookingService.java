@@ -131,7 +131,10 @@ public class BookingService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> ApiException.notFound("User not found"));
         List<String> labels = seats.stream().map(s -> s.getSeat().getLabel()).toList();
-        BigDecimal total = show.getPrice().multiply(BigDecimal.valueOf(seats.size()));
+        // Each seat costs the show's price for its tier (STANDARD / PREMIUM / RECLINER).
+        BigDecimal total = seats.stream()
+                .map(s -> show.priceFor(s.getSeat().getTier()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         Booking booking = new Booking(newReference(), user, show, String.join(",", labels), total,
                 now.plus(holdDuration));

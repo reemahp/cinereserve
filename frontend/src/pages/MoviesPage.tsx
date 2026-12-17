@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api/endpoints";
-import { useApi } from "../hooks/useApi";
+import { useCities, useMovies } from "../api/queries";
+import { toApiError } from "../api/client";
 import { MovieCard } from "../components/MovieCard";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
@@ -8,8 +8,9 @@ import { ErrorMessage } from "../components/ErrorMessage";
 /**
  * The home page: search box + city filter + grid of movies.
  *
- * LESSON 2: `city` and `search` are STATE. Changing state re-renders the component. `useApi` has
- * [city, debouncedSearch] as its dependency list, so changing either one fetches movies again.
+ * LESSON 2: `city` and `search` are STATE. Changing state re-renders the component.
+ * LESSON 6: city and the search text are part of the query KEY, so changing either one fetches
+ * (or reuses from the cache) the matching movie list.
  */
 export function MoviesPage() {
   const [search, setSearch] = useState("");
@@ -23,8 +24,8 @@ export function MoviesPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const cities = useApi(() => api.getCities(), []);
-  const movies = useApi(() => api.getMovies(city || undefined, debouncedSearch || undefined), [city, debouncedSearch]);
+  const cities = useCities();
+  const movies = useMovies(city || undefined, debouncedSearch || undefined);
 
   return (
     <div>
@@ -60,8 +61,8 @@ export function MoviesPage() {
       </div>
 
       {/* The three states every data-driven screen must handle: loading, error, data. */}
-      {movies.loading && !movies.data && <Spinner label="Loading movies..." />}
-      {movies.error && <ErrorMessage error={movies.error} onRetry={movies.reload} />}
+      {movies.isPending && <Spinner label="Loading movies..." />}
+      {movies.error && <ErrorMessage error={toApiError(movies.error)} onRetry={() => movies.refetch()} />}
       {movies.data && movies.data.length === 0 && (
         <p className="rounded-lg border border-dashed border-slate-300 py-16 text-center text-slate-500">
           No movies match your search.

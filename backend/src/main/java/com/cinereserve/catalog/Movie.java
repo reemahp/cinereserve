@@ -67,6 +67,16 @@ public class Movie {
         return genre;
     }
 
+    public void update(String title, String description, int durationMinutes, String language, String genre,
+                       Double rating) {
+        this.title = title;
+        this.description = description;
+        this.durationMinutes = durationMinutes;
+        this.language = language;
+        this.genre = genre;
+        this.rating = rating;
+    }
+
     public Double getRating() {
         return rating;
     }

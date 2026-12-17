@@ -43,16 +43,25 @@ public class Show {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
+    @Column(name = "premium_price", nullable = false, precision = 10, scale = 2)
+    private BigDecimal premiumPrice;
+
+    @Column(name = "recliner_price", nullable = false, precision = 10, scale = 2)
+    private BigDecimal reclinerPrice;
+
     protected Show() {
         // required by JPA
     }
 
-    public Show(Movie movie, Screen screen, Instant startTime, Instant endTime, BigDecimal price) {
+    public Show(Movie movie, Screen screen, Instant startTime, Instant endTime,
+                BigDecimal price, BigDecimal premiumPrice, BigDecimal reclinerPrice) {
         this.movie = movie;
         this.screen = screen;
         this.startTime = startTime;
         this.endTime = endTime;
         this.price = price;
+        this.premiumPrice = premiumPrice;
+        this.reclinerPrice = reclinerPrice;
     }
 
     public Long getId() {
@@ -75,7 +84,24 @@ public class Show {
         return endTime;
     }
 
+    /** The STANDARD seat price (also the "from" price shown in listings). */
     public BigDecimal getPrice() {
         return price;
+    }
+
+    public BigDecimal getPremiumPrice() {
+        return premiumPrice;
+    }
+
+    public BigDecimal getReclinerPrice() {
+        return reclinerPrice;
+    }
+
+    public BigDecimal priceFor(SeatTier tier) {
+        return switch (tier) {
+            case STANDARD -> price;
+            case PREMIUM -> premiumPrice;
+            case RECLINER -> reclinerPrice;
+        };
     }
 }

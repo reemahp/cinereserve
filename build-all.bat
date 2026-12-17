@@ -1,6 +1,6 @@
 @echo off
 rem Builds the React app, then packs it into ONE runnable JAR together with the Spring Boot API.
-rem Result: backend\target\cinereserve-0.3.0.jar
+rem Result: backend\target\cinereserve-0.4.0.jar
 setlocal
 cd /d "%~dp0"
 
@@ -15,7 +15,7 @@ call mvn -B -Pwith-frontend clean package || goto :error
 
 echo.
 echo Done. Start it with:
-echo   java -jar backend\target\cinereserve-0.3.0.jar
+echo   java -jar backend\target\cinereserve-0.4.0.jar
 echo then open http://localhost:8080
 exit /b 0
 
