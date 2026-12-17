@@ -12,6 +12,9 @@
 */
 
 const BASE_URL = `${import.meta.env.VITE_API_URL ?? ""}/api`;
+
+/** Full URL of an API path, for things that do not go through request() (e.g. EventSource). */
+export const apiUrl = (path: string): string => `${BASE_URL}${path}`;
 const TOKEN_KEY = "cinereserve_token";
 
 /**

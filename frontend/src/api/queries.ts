@@ -54,9 +54,17 @@ export const useMovie = (id: number) => useQuery({ queryKey: keys.movie(id), que
 export const useShows = (movieId: number, city?: string) =>
   useQuery({ queryKey: keys.shows(movieId, city), queryFn: () => api.getShows(movieId, city) });
 
-/** Seat maps change every second during a rush: never cached as fresh, polled every 5 s while visible. */
-export const useSeatMap = (showId: number) =>
-  useQuery({ queryKey: keys.seatMap(showId), queryFn: () => api.getSeatMap(showId), staleTime: 0, refetchInterval: 5000 });
+/**
+ * Seat maps change every second during a rush: never cached as fresh. With a live connection
+ * (useSeatStream) we only poll every 30 s as a safety net; without one, every 5 s.
+ */
+export const useSeatMap = (showId: number, live = false) =>
+  useQuery({
+    queryKey: keys.seatMap(showId),
+    queryFn: () => api.getSeatMap(showId),
+    staleTime: 0,
+    refetchInterval: live ? 30_000 : 5000,
+  });
 
 export const useMyBookings = () => useQuery({ queryKey: keys.myBookings, queryFn: api.getMyBookings, staleTime: 0 });
 

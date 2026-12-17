@@ -9,6 +9,7 @@ import com.cinereserve.common.ApiException;
 import com.cinereserve.common.SeatUnavailableException;
 import com.cinereserve.events.BookingConfirmedEvent;
 import com.cinereserve.events.OutboxWriter;
+import com.cinereserve.live.SeatsChangedEvent;
 import com.cinereserve.payment.MockPaymentGateway;
 import com.cinereserve.user.User;
 import com.cinereserve.user.UserRepository;
@@ -23,6 +24,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -46,6 +48,7 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
     private final OutboxWriter outboxWriter;
+    private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate readOnlyTx;
     private final TransactionTemplate writeTx;
     private final MockPaymentGateway paymentGateway;
@@ -58,6 +61,7 @@ public class BookingService {
                           BookingRepository bookingRepository,
                           UserRepository userRepository,
                           OutboxWriter outboxWriter,
+                          ApplicationEventPublisher eventPublisher,
                           PlatformTransactionManager txManager,
                           MockPaymentGateway paymentGateway,
                           EntityManager entityManager,
@@ -68,6 +72,7 @@ public class BookingService {
         this.bookingRepository = bookingRepository;
         this.userRepository = userRepository;
         this.outboxWriter = outboxWriter;
+        this.eventPublisher = eventPublisher;
         this.writeTx = new TransactionTemplate(txManager);
         this.readOnlyTx = new TransactionTemplate(txManager);
         this.readOnlyTx.setReadOnly(true);
@@ -142,6 +147,7 @@ public class BookingService {
         for (ShowSeat seat : seats) {
             seat.hold(booking);
         }
+        seatsChanged(show.getId(), seats);
 
         log.info("Booking {} holds seats {} on show {} for user {} until {}",
                 booking.getReference(), labels, show.getId(), userId, booking.getExpiresAt());
@@ -197,6 +203,7 @@ public class BookingService {
 
         booking.confirm(paymentId, now);
         seats.forEach(ShowSeat::confirm);
+        seatsChanged(booking.getShow().getId(), seats);
 
         Show show = booking.getShow();
         User user = booking.getUser();
@@ -257,6 +264,7 @@ public class BookingService {
             return false;
         }
         seats.forEach(ShowSeat::release);
+        seatsChanged(booking.getShow().getId(), seats);
         if (pending) {
             booking.expire();
             log.info("Hold {} expired; released seats {}", booking.getReference(), booking.getSeatLabels());
@@ -298,8 +306,18 @@ public class BookingService {
         }
 
         seats.forEach(ShowSeat::release);
+        seatsChanged(booking.getShow().getId(), seats);
         booking.cancel();
         return BookingDto.from(booking);
+    }
+
+    /** Tells live seat maps (SSE) about the new statuses; delivered only after this transaction commits. */
+    private void seatsChanged(Long showId, List<ShowSeat> seats) {
+        if (!seats.isEmpty()) {
+            eventPublisher.publishEvent(new SeatsChangedEvent(showId, seats.stream()
+                    .map(s -> new SeatsChangedEvent.SeatChange(s.getId(), s.getStatus().name()))
+                    .toList()));
+        }
     }
 
     private static ApiException holdExpired() {

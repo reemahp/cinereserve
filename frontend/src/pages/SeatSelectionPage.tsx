@@ -5,6 +5,7 @@ import { api } from "../api/endpoints";
 import { newIdempotencyKey, toApiError } from "../api/client";
 import type { ApiError } from "../api/client";
 import { keys, useSeatMap } from "../api/queries";
+import { useSeatStream } from "../hooks/useSeatStream";
 import { SeatGrid } from "../components/SeatGrid";
 import { Spinner } from "../components/Spinner";
 import { ErrorMessage } from "../components/ErrorMessage";
@@ -15,7 +16,8 @@ const MAX_SEATS = 6; // keep in sync with cinereserve.booking.max-seats on the s
 
 /**
  * Seat picker + booking. This page shows the "many users, one seat" problem from the user's side:
- *   1. the seat map is refreshed every 5 s by React Query (so you see seats other people have just taken)
+ *   1. the seat map updates live (Server-Sent Events, useSeatStream), with polling as a fallback,
+ *      so you see seats other people have just taken
  *   2. "Continue" HOLDS the seats for a few minutes and takes you to the checkout page to pay
  *   3. if you click "Continue" and somebody else was faster, the server answers 409 SEAT_UNAVAILABLE;
  *      we show which seats were lost, refresh the map and let you pick again.
@@ -25,7 +27,8 @@ export function SeatSelectionPage() {
   const navigate = useNavigate();
 
   const queryClient = useQueryClient();
-  const { data, isPending, error, refetch } = useSeatMap(showId); // polls every 5 s (see api/queries.ts)
+  const live = useSeatStream(showId);
+  const { data, isPending, error, refetch } = useSeatMap(showId, live); // see api/queries.ts
   const refresh = () => queryClient.invalidateQueries({ queryKey: keys.seatMap(showId) });
   const [selected, setSelected] = useState<number[]>([]); // ids of the seats the user clicked
   const [bookingError, setBookingError] = useState<ApiError | null>(null);
@@ -143,7 +146,10 @@ export function SeatSelectionPage() {
         >
           {submitting ? "Holding seats..." : selected.length === 0 ? "Select seats" : `Continue with ${selected.length} seat${selected.length > 1 ? "s" : ""}`}
         </button>
-        <p className="text-xs text-slate-400">{show.freeSeats} of {show.totalSeats} seats were free when you opened this page.</p>
+        <p className="text-xs text-slate-400">
+          {show.freeSeats} of {show.totalSeats} seats free ·{" "}
+          {live ? <span className="text-emerald-600">● live</span> : "refreshing every 5 s"}
+        </p>
       </aside>
     </div>
   );
