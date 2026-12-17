@@ -1,6 +1,6 @@
 # CineReserve — Architecture Document
 
-**Version:** 1.3 (matches code release v0.4.0)
+**Version:** 1.4 (matches code release v0.5.0)
 **Status:** Living document — update it whenever a design decision changes.
 
 > Tip for VS Code: install the extension **"Markdown Preview Mermaid Support"** so the
@@ -377,6 +377,15 @@ screens and theatres. Only buyers of the *same seat* queue up.
 4. **Short transactions** — no network calls, no Kafka sends and no sleeping inside the
    transaction, so locks are held for a few milliseconds.
 
+### 8.4b Isolation level (found in v0.5)
+All booking write transactions run at **READ COMMITTED** (`@Transactional(isolation = READ_COMMITTED)`,
+and the `mysql` profile sets it on the connection pool). After waiting for a row lock, the next
+*plain* SELECT must see what the lock holder committed — e.g. the booking that now owns the seat.
+PostgreSQL and H2 default to READ COMMITTED. MySQL defaults to REPEATABLE READ, where that SELECT
+reads the snapshot taken at the transaction's first read (before the wait) and cannot find the new
+booking. `MySqlConcurrentBookingTest` caught exactly this (`EntityNotFoundException` for the winner's
+booking); the locking itself was always correct.
+
 ### 8.5 Failure modes
 
 | Failure | Behaviour |
@@ -456,10 +465,20 @@ wrong sale.
   rate-limit per user and IP, (3) serialise bookings of that show through a per-show queue,
   (4) use `SELECT … FOR UPDATE NOWAIT` / `SKIP LOCKED` to fail fast instead of waiting.
 
-### 9.5 Seat-map freshness
-v0.1 polls `GET /api/shows/{id}/seats` every 5 s while the seat page is open, plus an immediate
-refresh after any conflict. Upgrade path: Server-Sent Events or WebSocket pushing seat changes
-(fed by the same `booking.confirmed` event).
+### 9.5 Seat-map freshness (live since v0.5)
+The seat page opens `GET /api/shows/{id}/seats/stream` (Server-Sent Events, `live/` package).
+Every hold, payment, cancel and expiry publishes a `SeatsChangedEvent` inside its transaction;
+`SeatUpdateBroadcaster` forwards it **after commit** as an SSE event `seats` with
+`[{id, status}]` to every open stream of that show. The browser patches its React Query cache
+(`useSeatStream`) and keeps polling every 30 s as a safety net (5 s while the stream is down).
+
+Why SSE and not WebSockets: one-way server→browser is all we need, it is plain HTTP (works through
+proxies and the Vite dev proxy), and `EventSource` reconnects on its own. A comment line every
+20 s keeps idle connections open; nginx serves the stream with buffering off.
+
+Scaling: subscribers live in each instance's memory, so with N instances a change made on
+instance A must also reach streams held by B. Fan the `SeatsChangedEvent` out through a broker
+(a Kafka topic with one consumer group per instance, or Redis pub/sub) before scaling out.
 
 ### 9.6 Protecting the service (v0.3)
 
@@ -708,23 +727,44 @@ sequenceDiagram
 - **backend:** multi-stage — Maven build image → slim JRE 21 runtime, non-root user.
 - **frontend:** multi-stage — Node build → nginx serving `dist/` and proxying `/api` to `backend:8080`.
 
-## 15. Observability
-- Structured log lines at the important points: booking accepted/rejected (with show and seat ids),
-  event published/consumed.
-- Spring Boot Actuator: `/actuator/health` (public), `info`, `metrics` exposed.
-- Planned: Micrometer → Prometheus/Grafana with counters `bookings.confirmed`, `bookings.conflicts`,
-  timer `bookings.latency`; correlation id per request.
+## 15. Observability (v0.5)
+- Structured log lines at the important points: hold accepted/rejected (with show and seat ids),
+  payment, refund, expiry, outbox send/retry, dead letters.
+- Spring Boot Actuator: `/actuator/health`, `info`, `metrics` and **`prometheus`** (Micrometer).
+  All metrics carry the tag `application=cinereserve`; HTTP and hold latencies export histograms.
+- Business metrics (`metrics/BookingMetrics`):
+
+| Metric | Meaning |
+|--------|---------|
+| `cinereserve_bookings_holds_total{outcome=created\|seat_unavailable}` | the seat race: winners and losers |
+| `cinereserve_bookings_payments_total{outcome=confirmed\|declined\|refunded}` | payment results |
+| `cinereserve_bookings_expired_total`, `..._cancelled_total` | holds that ran out, cancellations |
+| `cinereserve_bookings_hold_duration_seconds` | time in `hold()` including row-lock waits |
+| `cinereserve_outbox_pending` | events not yet acknowledged by Kafka (alert if it grows) |
+| `cinereserve_live_subscribers` | open SSE streams |
+| `cinereserve_ratelimit_rejected_total{tier}` | 429 answers |
+
+- `docker compose --profile monitoring up -d` starts Prometheus (`monitoring/prometheus.yml`,
+  scrapes the app on the host or in compose every 5 s) and Grafana with a provisioned
+  *CineReserve* dashboard (`monitoring/grafana/dashboards/cinereserve.json`).
+- `/actuator/prometheus` is public for local use. In production expose the actuator on a separate
+  management port that only the monitoring network can reach.
+- Not yet: request correlation ids / distributed tracing (Micrometer Tracing + OpenTelemetry).
 
 ## 16. Testing strategy
 
 | Level | What | Tooling |
 |-------|------|---------|
-| Concurrency (most important) | 20 threads same seat → 1 winner; disjoint seats → all win; reversed seat order → no deadlock | JUnit 5 + `@SpringBootTest` |
+| Concurrency (most important) | 20 threads same seat → 1 winner; disjoint seats → all win; reversed seat order → no deadlock | JUnit 5 + `@SpringBootTest`, on H2 **and** on real PostgreSQL 16 / MySQL 8.4 (Testcontainers) |
+| Real databases | The concurrency and booking-flow suites re-run against Flyway-built PostgreSQL and MySQL schemas | Testcontainers (`containers/` package; skipped without Docker) |
+| Live updates | A real HTTP server + SSE client receives hold/cancel changes after commit | `SeatStreamTest` |
+| Metrics | Counters and histograms appear on `/actuator/prometheus` | `MetricsEndpointTest` |
 | Service/integration | Auth flow, booking, cancel | Spring Boot Test, H2 (switchable to Testcontainers/Postgres) |
 | API smoke | `requests.http` (REST Client extension) | VS Code |
 | Frontend | Pure helpers, API client, `SeatGrid`, `SeatSelectionPage` with mocked API; `tsc` on build | Vitest + Testing Library + jsdom (`npm test`) |
 | Admin + pricing | Theatre → screen with tiers → show with tier prices → booking total; role checks | `AdminAndPricingTest` (MockMvc) |
-| Load | k6 script: N virtual users racing for seats | planned |
+| Load | 50 virtual users race for 10 seats over HTTP: only 201/409, p95 < 1 s, **no seat held twice** | k6 (`load-tests/booking-race.js`) |
+| CI | Every push / PR: backend (incl. real DBs), frontend tests + build, k6 race, Docker image builds | GitHub Actions (`.github/workflows/ci.yml`) |
 
 ## 17. Roadmap
 
@@ -733,8 +773,9 @@ sequenceDiagram
 | v0.1 | Everything in §1 "in scope": runnable JAR, row-lock booking, JWT, React UI, Kafka event, Docker. |
 | v0.2 | Seat holds with expiry and a mock payment step; Flyway migrations instead of `ddl-auto`. |
 | v0.3 | Transactional outbox, idempotency keys, rate limiting, dead-letter topic; card charged outside the seat locks. |
-| **v0.4 (this release)** | Admin UI (theatres, screens, shows, movies), seat tiers with per-show prices, React Query, Vitest tests. |
-| v0.5 | SSE seat updates, Prometheus/Grafana, Testcontainers, k6 load tests, CI pipeline. |
+| v0.4 | Admin UI (theatres, screens, shows, movies), seat tiers with per-show prices, React Query, Vitest tests. |
+| **v0.5 (this release)** | SSE seat updates, Prometheus/Grafana, Testcontainers (PostgreSQL + MySQL), k6 load test, GitHub Actions CI. |
+| next ideas | Multi-instance fan-out for SSE and the outbox relay (`SKIP LOCKED`), tracing, real payment provider (webhooks), e-mail delivery, refunds/cancellation policy, accessibility pass. |
 
 ## 18. Decision log (ADRs)
 

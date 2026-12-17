@@ -68,18 +68,18 @@ You can also press **F5** (Run and Debug → "CineReserve API - H2, no Kafka") t
 ```bash
 ./build-all.sh          # macOS / Linux / Git Bash
 build-all.bat           # Windows
-java -jar backend/target/cinereserve-0.4.0.jar
+java -jar backend/target/cinereserve-0.5.0.jar
 ```
 
 Open **http://localhost:8080**. If you build the backend alone (`cd backend && mvn clean package`) you get a "base JAR" that
-contains only the API: `java -jar backend/target/cinereserve-0.4.0.jar`, then try http://localhost:8080/api/movies.
+contains only the API: `java -jar backend/target/cinereserve-0.5.0.jar`, then try http://localhost:8080/api/movies.
 
 ### C. Real PostgreSQL + Kafka
 
 ```bash
 docker compose up -d postgres kafka
 cd backend
-mvn spring-boot:run -Dspring-boot.run.profiles=postgres,kafka     # or: java -jar target/cinereserve-0.4.0.jar --spring.profiles.active=postgres,kafka
+mvn spring-boot:run -Dspring-boot.run.profiles=postgres,kafka     # or: java -jar target/cinereserve-0.5.0.jar --spring.profiles.active=postgres,kafka
 ```
 
 Book a seat and watch the backend log: you will see `Published booking.confirmed ...` followed by the consumer's
@@ -103,11 +103,24 @@ cd backend
 mvn test
 ```
 
-`ConcurrentBookingTest` starts 20 threads that all try to book the same seat at the same instant and asserts
+`ConcurrentBookingTest` starts 20 threads that all try to hold the same seat at the same instant and asserts
 **exactly 1 success and 19 rejections**. Two more tests cover buyers of different seats (all succeed) and opposite seat order (no deadlock).
+With Docker running, the same tests also run on **real PostgreSQL 16 and MySQL 8.4** (Testcontainers, `containers/` package);
+without Docker those are skipped.
 
-Try it by hand too: open the same show in two browsers (log in as two different users), select the same seat in both and press
-**Book** in each. One succeeds; the other sees "Some of the selected seats are no longer available".
+**Under load (k6):** 50 users race for 10 seats over HTTP; the script fails if any request errors or any seat is held twice.
+
+```bash
+cd backend && mvn spring-boot:run -Dspring-boot.run.arguments=--cinereserve.rate-limit.enabled=false
+# second terminal, from the project root (no k6 install needed):
+docker run --rm -i -v "$PWD/load-tests:/scripts" grafana/k6 run -e BASE_URL=http://host.docker.internal:8080 /scripts/booking-race.js
+```
+
+Try it by hand too: open the same show in two browsers (log in as two different users). The seat maps update **live**:
+hold a seat in one browser and it turns amber in the other within a moment.
+
+**Watch it in Grafana:** `docker compose --profile monitoring up -d`, then open http://localhost:3001 → dashboard
+*CineReserve* (holds per minute, lost races, payments, hold latency, API p95, outbox backlog, live connections).
 
 ---
 
@@ -119,6 +132,8 @@ Open `docs/FRONTEND_LESSONS.md`. Each lesson points to the exact files and has e
 2. React - components, props, state, `useEffect`, controlled forms, React Router
 3. Calling your API - fetch, loading/error states, storing the JWT, protected routes
 4. Layout with Tailwind
+5. Server state with React Query
+6. Testing with Vitest - run `cd frontend && npm test`
 
 ---
 
@@ -129,7 +144,12 @@ Open `docs/FRONTEND_LESSONS.md`. Each lesson points to the exact files and has e
 | API | http://localhost:8080/api/movies |
 | Health | http://localhost:8080/actuator/health |
 | Try the API | open `requests.http` in VS Code and click *Send Request* |
-| Backend tests | `cd backend && mvn test` |
+| Backend tests | `cd backend && mvn test` (real-DB tests need Docker running) |
+| Frontend tests | `cd frontend && npm test` |
+| Metrics (Prometheus format) | http://localhost:8080/actuator/prometheus |
+| Prometheus / Grafana | `docker compose --profile monitoring up -d` → http://localhost:9090 / http://localhost:3001 (admin / admin) |
+| Load test | `load-tests/booking-race.js` (see section 3) |
+| CI | `.github/workflows/ci.yml` — runs on every push: backend + real DBs, frontend, k6, Docker builds |
 | Type-check frontend | `cd frontend && npm run typecheck` |
 | Production build of the UI | `cd frontend && npm run build` |
 
@@ -143,26 +163,25 @@ Configuration lives in `backend/src/main/resources/application*.yml` (profiles `
 | `invalid target release: 21` / `release version 21 not supported` | Maven is using an older JDK. Install JDK 21 and set `JAVA_HOME`. |
 | `Port 8080 was already in use` | Stop the other program, or run with `--server.port=8081` (and change the proxy in `frontend/vite.config.ts`). |
 | UI shows "Cannot reach the server" | The backend is not running. Start it first (section 2A). |
-| `npm install` errors about the Node version | Install Node 20 or newer. |
+| `npm install` / `npm run build` errors about the Node version | Install Node 22 LTS (Vite 8 needs 20.19+ or 22.12+). |
+| k6 setup fails with 429 | Start the backend with `--cinereserve.rate-limit.enabled=false` (all virtual users share one IP). |
 | Backend log shows Kafka connection warnings | You enabled the `kafka` profile without `docker compose up -d kafka`. Bookings still work. |
 | Everything vanished after a restart | Expected in H2 mode. Use the `postgres` profile to keep data. |
 
-## 7. Status of this version (v0.4.0) - please read
+## 7. Status of this version (v0.5.0) - please read
 
-- **Buying is two steps.** "Continue" on the seat page *holds* the seats for 10 minutes
-  (`cinereserve.booking.hold-minutes`); the checkout page shows a countdown and a **mock** card form.
-  Test cards: `4242 4242 4242 4242` is approved, any number ending in `0002` is declined (any future expiry, any CVV).
-  No real payment provider is called and card details are never stored.
-- **Reliability (v0.3):** booking events go through a transactional outbox (never lost, even if Kafka is down);
-  hold and pay accept an `Idempotency-Key` header (safe retries, no double charge); per-client rate limits
-  answer `429` when exceeded; Kafka messages that keep failing go to `booking.confirmed.DLT`.
-  Details: `docs/ARCHITECTURE.md` sections 8.7, 9.6 and 12.
-- **Admin & pricing (v0.4):** log in as `admin@cinereserve.com` / `admin123` and open **Admin** in the navbar to add
-  movies, theatres and screens (with premium/recliner rows) and to schedule or delete shows with a price per seat tier.
-  The frontend uses React Query for server data and has Vitest tests: `cd frontend && npm test`.
-- **Flyway owns the database schema.** SQL migrations live in `backend/src/main/resources/db/migration/`
-  (`postgresql/` is used for H2 and PostgreSQL, `mysql/` for MySQL); Hibernate only validates (`ddl-auto: validate`).
-- Verified here: `mvn test` (28 tests, including a real embedded Kafka broker for the outbox and dead-letter tests),
-  `npm test` (16 tests) and `npm run build` pass. The migrations were **not** run against real PostgreSQL / MySQL yet (Docker was not running).
+All five planned releases are done (`docs/ARCHITECTURE.md` section 17). Each is a git tag: `v0.1` ... `v0.5`.
+
+| Version | What it added |
+|---------|---------------|
+| v0.2 | Seat **holds** (10 min) + **mock payment** (`4242 4242 4242 4242` approves, a card ending in `0002` is declined); Flyway migrations |
+| v0.3 | Transactional **outbox** for Kafka events, **Idempotency-Key** on hold/pay, **rate limiting** (429), Kafka **dead-letter topic**; card charged outside the seat locks |
+| v0.4 | **Admin** pages (`admin@cinereserve.com` / `admin123` → *Admin*), **seat tiers** with per-show prices, React Query, Vitest |
+| v0.5 | **Live seat maps** (Server-Sent Events), **Prometheus + Grafana**, **Testcontainers** (PostgreSQL + MySQL), **k6** load test, **GitHub Actions** CI |
+
+- Verified here: `mvn test` — 51 tests, including 20 on real PostgreSQL 16 / MySQL 8.4 in Docker and an embedded Kafka broker;
+  `npm test` — 17 tests; `npm run build`; the k6 race (50 users, 10 seats: 9 winners, 191 clean 409s, 0 errors, 0 seats held twice);
+  Prometheus scraping and the provisioned Grafana dashboard.
+- The MySQL tests found a real bug fixed in v0.5: booking transactions now run at READ COMMITTED on every database.
 - Node.js: the frontend tooling (Vite 8) needs Node **20.19+ or 22.12+**.
 - Roadmap (live seat updates, monitoring, load tests, CI, ...): `docs/ARCHITECTURE.md` section 17.
