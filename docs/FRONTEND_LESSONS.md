@@ -198,8 +198,9 @@ with `vi.useFakeTimers()`.
 ## Capstone
 
 Already built in later versions (read the code and compare with your own attempt): seat holds and payment (v0.2),
-reliability (v0.3), admin pages, pricing tiers, React Query and tests (v0.4). Still open:
+reliability (v0.3), admin pages, pricing tiers, React Query and tests (v0.4), live updates (v0.5). Still open:
 
-1. **Live seat updates:** replace polling with Server-Sent Events (planned for v0.5).
+1. **Live seat updates** — done in v0.5: read `src/hooks/useSeatStream.ts` (EventSource + `setQueryData`).
+   Exercise: show a small toast "B4 was just taken" when a seat you are looking at changes.
 2. **Optimistic UI** for cancelling a booking (Lesson 5 exercise).
 3. **Accessibility pass:** keyboard-only booking, focus management after navigation.
